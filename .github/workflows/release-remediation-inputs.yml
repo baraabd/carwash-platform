@@ -1,0 +1,81 @@
+name: Release remediation inputs
+
+on:
+  push:
+    branches: [fix/washgo-production-readiness-20261211]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: washgo-remediation-inputs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Retain tracked source and verify the unchanged design reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/washgo-remediation-inputs"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/commit.txt"
+          git rev-parse 'HEAD^{tree}' > "$out/tree.txt"
+          git archive --format=tar.gz HEAD > "$out/source.tar.gz"
+          node scripts/check-design-reference.mjs | tee "$out/design-reference.log"
+          node --version > "$out/node-version.txt"
+          gzip -c "$(command -v node)" > "$out/node.gz"
+      - name: Read public registry integrity metadata for the candidate security patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { writeFileSync } from 'node:fs';
+          const records = [];
+          for (const [name, version] of [['cross-spawn', '7.1.1'], ['minimatch', '11.0.10'], ['react-router-dom', '7.18.5'], ['react-router', '7.18.5']]) {
+            const response = await fetch(`https://registry.npmjs.org/${name}/${version}`, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+            if (!response.ok) throw new Error(`Registry metadata unavailable for ${name}@${version}`);
+            const record = await response.json();
+            if (record.name !== name || record.version !== version || !record.dist?.integrity) throw new Error('Unbound registry metadata');
+            records.push({ name, version, engines: record.engines, dist: record.dist, dependencies: record.dependencies, peerDependencies: record.peerDependencies });
+          }
+          writeFileSync(`${process.env.RUNNER_TEMP}/washgo-remediation-inputs/registry-metadata.json`, JSON.stringify(records, null, 2) + '\n');
+          JS
+      - name: Obtain the patched libc package through authenticated Debian package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/washgo-remediation-inputs"
+          image=$(node --input-type=module -e "import {readFileSync} from 'node:fs'; console.log(JSON.parse(readFileSync('scripts/production/E/release/migration-runtime.lock.json','utf8')).nodeImage)")
+          docker run --rm --entrypoint sh --volume "$out:/evidence" "$image" -ec '
+            apt-get update -qq > /evidence/apt-update.log 2>&1
+            apt-cache policy libc6 > /evidence/libc6-policy.txt
+            apt-cache show libc6=2.36-9+deb12u15 > /evidence/libc6-metadata.txt
+            cd /evidence
+            apt-get download libc6=2.36-9+deb12u15 > /evidence/libc6-download.log 2>&1
+            sha256sum libc6*.deb > /evidence/libc6.SHA256SUMS
+          '
+      - name: Hash retained public inputs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/washgo-remediation-inputs"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: washgo-remediation-inputs-${{ github.sha }}
+          path: ${{ runner.temp }}/washgo-remediation-inputs/
+          if-no-files-found: error
+          retention-days: 7
