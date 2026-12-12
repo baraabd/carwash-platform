@@ -13,21 +13,23 @@
 #   docker buildx build -f infra/release/Dockerfile.migrate \
 #     --build-arg SERVICE=booking --build-arg NODE_IMAGE=node@sha256:... .
 #
-# The job uses supported Bookworm OpenSSL 3.0, which is unaffected by the
-# observed OpenSSL 3.5 QUIC findings. Its libraries and CA data come only from
-# checksum-pinned Debian packages. A native closure proof rejects any builder
-# library fallback. Original package records, checksums and licences remain.
-ARG NODE_IMAGE=docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+# The final job uses the same pinned official musl Node donor as the runtime.
+# The pristine rootfs stage runs before workspace installation changes the donor.
+# Only inventoried libraries, authentic APK records, CA data and Node enter scratch.
+ARG NODE_IMAGE=docker.io/library/node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+
+FROM ${NODE_IMAGE} AS native_rootfs
+WORKDIR /assembly
+COPY scripts/ci/native-rootfs.mjs scripts/ci/native-runtime.lock.json ./scripts/ci/
+RUN node scripts/ci/native-rootfs.mjs --source-root / --output-root /migration-rootfs --profile migration
 
 # ---------------------------------------------------------------- builder ----
 FROM ${NODE_IMAGE} AS builder
 ARG NODE_IMAGE
 ENV CI=true
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-# The build image has no system OpenSSL. The pinned @prisma/engines 7.10
-# installer otherwise guesses 1.1, while the final job intentionally uses 3.0.
-# Select the final ABI at download time; never fetch an engine at job runtime.
-ENV PRISMA_CLI_BINARY_TARGETS=debian-openssl-3.0.x
+# Download the pinned musl/OpenSSL engine during installation, never at job runtime.
+ENV PRISMA_CLI_BINARY_TARGETS=linux-musl-openssl-3.0.x
 WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc tsconfig.base.json ./
@@ -50,9 +52,11 @@ RUN test -n "${SERVICE}" \
 RUN pnpm --filter "@carwash/${SERVICE}" deploy --legacy /deploy
 # Fail the build if Prisma's optional postinstall download failed or deploy
 # omitted the final-platform engine. Its real ABI execution is proved below.
-RUN node -e "const fs=require('node:fs');const path=require('node:path');const {createRequire}=require('node:module');const owner=createRequire('/deploy/package.json');if(owner('prisma/package.json').version!=='7.10.0')throw Error('UNEXPECTED_PRISMA_VERSION');const prisma=createRequire(owner.resolve('prisma/package.json'));const engines=prisma('@prisma/engines');fs.accessSync(path.join(engines.getEnginesPath(),'schema-engine-debian-openssl-3.0.x'),fs.constants.R_OK|fs.constants.X_OK);"
+RUN node -e "const fs=require('node:fs');const path=require('node:path');const {createRequire}=require('node:module');const owner=createRequire('/deploy/package.json');if(owner('prisma/package.json').version!=='7.10.0')throw Error('UNEXPECTED_PRISMA_VERSION');const prisma=createRequire(owner.resolve('prisma/package.json'));const engines=prisma('@prisma/engines');fs.accessSync(path.join(engines.getEnginesPath(),'schema-engine-linux-musl-openssl-3.0.x'),fs.constants.R_OK|fs.constants.X_OK);"
 
-COPY scripts/production/E/release/migration-rootfs.mjs scripts/production/E/release/migration-runtime.lock.json ./scripts/production/E/release/
+COPY --from=native_rootfs /migration-rootfs/ /migration-rootfs/
+COPY scripts/ci/native-rootfs.mjs scripts/ci/native-runtime.lock.json ./scripts/ci/
+COPY scripts/production/E/release/migration-rootfs.mjs scripts/production/E/release/migration-native-policy.mjs scripts/production/E/release/migration-runtime.lock.json ./scripts/production/E/release/
 RUN node scripts/production/E/release/migration-rootfs.mjs \
     --root /migration-rootfs --deploy /deploy \
     --lock scripts/production/E/release/migration-runtime.lock.json \

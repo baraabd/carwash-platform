@@ -59,7 +59,7 @@ export const IMAGE_TAGS = Object.freeze({
   redis: 'redis:8.2.10-alpine',
   prometheus: 'prom/prometheus:v3.5.0',
   alertmanager: 'prom/alertmanager:v0.28.1',
-  node: 'node:24.21.0-bookworm-slim',
+  node: 'node:24.24.0-alpine3.25',
 });
 const SEAWEED =
   'chrislusf/seaweedfs@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d';

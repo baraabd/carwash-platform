@@ -1,0 +1,79 @@
+# PR #153: native image repair — 12 December 2026
+
+## Observed failure and scope
+
+The complete check set for `d86a667f6bc0142476e3dc2a5892c789cd1f33e0`
+finished with 86 successful, 44 failed and two skipped check runs. The failures
+were the runtime/migration image scans and their aggregate gates; the business
+acceptance workflow completed successfully. The unresolved glibc findings were
+not waived. [PR](https://github.com/baraabd/carwash-platform/pull/153),
+[F009 run](https://github.com/baraabd/carwash-platform/actions/runs/48946837994),
+[release run](https://github.com/baraabd/carwash-platform/actions/runs/48946838020).
+
+The repair replaces that native component, updates Node to the official
+24.24.0 security release and retains the complete security/ownership/CI gates.
+The earlier booking-recovery, ACL, admin-date and local-development repairs
+remain part of this PR. No approved UI artifact or database migration is rewritten.
+
+## Locked sources and final images
+
+- Official donor tag: `node:24.24.0-alpine3.25`.
+- OCI index: `sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4`.
+- linux/amd64 manifest: `sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53`.
+- Node binary SHA-256: `4b59b8e3f3fc8e01b0ae306bc62a5e1ab33f5dd3b37e48de6af0da6a75b7d5aa`.
+- Native package and payload identities: `scripts/ci/native-runtime.lock.json`.
+- Prisma 7.10 engine target: `linux-musl-openssl-3.0.x`; engine revision:
+  `0edf323efd1d98336f3f0a68684b56f689b900d3`.
+
+Both final image roles start from scratch. Runtime keeps seven actual APK
+packages; migration keeps ten and the owner's Prisma dependencies. The source
+APK records and licensing metadata are retained intact, while the receipt
+explicitly identifies fixed omitted container-network and OS-login files.
+Every retained file, mode, symlink, package identity and actual native loaded
+object is verified. See [ADR 0010](../../adr/0010-fail-closed-foundation-ci.md).
+
+## Local prototype evidence and limits
+
+The checksum-pinned Trivy 0.74 binary scanned both assembled native rootfs
+profiles using its downloaded vulnerability database. Both had zero reported
+vulnerabilities across all severities at the observation. Trivy recognized
+Alpine 3.25.0 and the exact APK package identities. Its static EOL table warned
+that it did not yet list 3.25; a separate synthetic older-musl package control
+was detected as HIGH by Alpine Secdb, establishing that Alpine vulnerability
+analysis actually ran. The control was not an application artifact.
+
+The actual pinned musl Node binary executed locally as UID 1000. Rootfs hashing,
+CA/TLS setup, Arabic/Intl and Argon2 verification of an old glibc-created hash
+passed. These are native-rootfs prototype results, not Docker-image acceptance.
+The host has no Docker daemon; final application scans, isolation, service
+health, database migration rehearsals and complete browser/business acceptance
+must run on the new exact source revision in GitHub Actions.
+
+No vulnerability exemptions remain in the active runtime or migration scan
+path. No provider deployment is enabled. Normal branch/PR verification continues
+to use the disposable loopback registry; persistent release publication retains
+its independent manual opt-in. The 14 required GitHub checks remain required.
+
+## Support and release boundary
+
+The exact Node 24.24 platform policy supports musl x64 at Tier 2 on Linux kernel
+6.12 or newer. Local Linux container hosts must meet that requirement. This
+candidate does not certify external Stripe, provider payouts or hosted release
+acceptance. Merge requires the final CI source to pass; old source results and
+prototype scans cannot replace that decision.
+
+
+## Candidate verification before the first full image run
+
+On the exact Node 24.24.0 / pnpm 10.32.1 toolchain, the complete local unit gate
+passed **656/656**, and the complete Production E suite passed **390/390**,
+with no failures or skips. Repository ESLint, formatting, toolchain verification
+(49 checks), and the unchanged design-reference guard (10 artifacts) passed.
+These counts describe distinct scopes, not a unique combined-test total.
+
+The first image run must obtain the musl Prisma engine through the ordinary
+locked Prisma installer. This environment receives HTTP 403 from Prisma's
+public binary CDN, so it cannot independently retrieve that platform's official
+checksum locally. The first CI candidate records the actual engine hash and a
+bounded official-checksum diagnostic. A vendor-verified hash must be committed
+and enforced before final merge; an unavailable diagnostic is not verification.

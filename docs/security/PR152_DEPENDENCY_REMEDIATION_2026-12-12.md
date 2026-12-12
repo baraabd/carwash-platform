@@ -1,5 +1,7 @@
 # PR #152 dependency and native-runtime remediation
 
+> Superseded native-runtime candidate: the follow-up [PR #153 native image repair](../production/E/PR153_NATIVE_RUNTIME_2026-12-12.md) replaces the Debian runtime/migration foundations below with supported official musl inputs and retires the active migration converter assessment. The dependency fixes and historical observations remain valid for their stated source.
+
 Observation date: 12 December 2026 (Europe/Stockholm).
 
 ## Why the post-merge gates failed

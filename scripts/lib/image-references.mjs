@@ -21,17 +21,26 @@ function shouldPreferMirror() {
   return truthy(process.env.CI);
 }
 
-export function isOfficialLibraryImage(reference) {
-  const withoutDigest = reference.split('@')[0];
-  if (withoutDigest.includes('/')) return false;
+function officialLibraryReference(reference) {
+  if (typeof reference !== 'string') return null;
+  const normalized = reference.startsWith('docker.io/library/')
+    ? reference.slice('docker.io/library/'.length)
+    : reference;
+  const withoutDigest = normalized.split('@')[0];
+  if (withoutDigest.includes('/')) return null;
   const name = withoutDigest.replace(/:[^:]+$/, '');
-  return /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(name);
+  return /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(name) ? normalized : null;
+}
+
+export function isOfficialLibraryImage(reference) {
+  return officialLibraryReference(reference) !== null;
 }
 
 export function officialImagePullCandidates(reference) {
-  if (!isOfficialLibraryImage(reference)) return [reference];
+  const official = officialLibraryReference(reference);
+  if (official === null) return [reference];
 
-  const mirrored = configuredMirrors().map((mirror) => `${mirror}/${reference}`);
+  const mirrored = configuredMirrors().map((mirror) => `${mirror}/${official}`);
   const ordered = shouldPreferMirror() ? [...mirrored, reference] : [reference, ...mirrored];
   return [...new Set(ordered)];
 }
@@ -48,11 +57,41 @@ function summarizeFailure({ image, result }) {
   return `${image} (${status})${detail ? `: ${detail}` : ''}`;
 }
 
+function imageRepository(reference) {
+  return reference
+    .split('@')[0]
+    .replace(/:[^:/]+$/, '')
+    .replace(/^docker\.io\/(?:library\/)?/, '')
+    .replace(/^library\//, '');
+}
+
+async function assertPulledDigest(image, digest, docker, options) {
+  const inspected = await docker(['image', 'inspect', '--format', '{{json .RepoDigests}}', image], {
+    ...options,
+    capture: true,
+  });
+  assert.ok(successful(inspected), `Cannot verify pulled immutable image: ${image}`);
+  const references = JSON.parse(inspected.stdout);
+  assert.ok(Array.isArray(references), `Invalid pulled digest inventory: ${image}`);
+  assert.ok(
+    references.some(
+      (reference) =>
+        typeof reference === 'string' &&
+        /^[^\s@]+@sha256:[a-f0-9]{64}$/.test(reference) &&
+        reference.endsWith(`@${digest}`) &&
+        imageRepository(reference) === imageRepository(image),
+    ),
+    `Pulled image digest does not match pinned reference: ${image}`,
+  );
+}
+
 export async function pullImageWithMirrors(reference, docker, options = {}) {
   const failures = [];
   const quiet = options.quiet ?? false;
   const tagCanonical = options.tagCanonical ?? true;
   const candidates = officialImagePullCandidates(reference);
+  const digest = reference.includes('@') ? reference.slice(reference.indexOf('@') + 1) : null;
+  if (digest !== null) assert.match(digest, /^sha256:[a-f0-9]{64}$/, 'Invalid pinned image digest');
 
   for (const image of candidates) {
     const result = await docker(['pull', ...(quiet ? ['--quiet'] : []), image], options);
@@ -60,6 +99,10 @@ export async function pullImageWithMirrors(reference, docker, options = {}) {
       failures.push({ image, result });
       continue;
     }
+
+    // A successful pull must expose the requested immutable identity locally.
+    // Content mismatches stop here; they never trigger a mutable tag lookup.
+    if (digest !== null) await assertPulledDigest(image, digest, docker, options);
 
     if (image !== reference && tagCanonical && !reference.includes('@')) {
       const tagged = await docker(['tag', image, reference], options);

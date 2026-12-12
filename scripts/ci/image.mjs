@@ -4,11 +4,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { inventory, readJson, trivyFindings, runtimeEnvironment } from './policy.mjs';
+import { inventory, readJson, runtimeEnvironment } from './policy.mjs';
 import { checked, command, tool, toolLock, stage, git, sourceDirty } from './runtime.mjs';
 import { assessUnfilteredImageScan } from './image-security.mjs';
-import { assertNativeSbom, NATIVE_RUNTIME_PROBE } from './native-runtime.mjs';
-import { assertHardenedRuntimeSbom, assertLegacyConverterEvidence } from './runtime-hardening.mjs';
+import {
+  assertNativeSbom,
+  assertServiceNativeRuntimeProof,
+  NATIVE_RUNTIME_PROBE,
+} from './native-runtime.mjs';
+import {
+  HARDENED_NATIVE_IMAGE,
+  HARDENED_RUNTIME_IMAGE,
+  NATIVE_NODE_VERSION,
+} from './runtime-hardening.mjs';
 import { pullImageWithMirrors } from '../lib/image-references.mjs';
 const id = process.argv[2];
 const target = inventory().targets.find((t) => t.id === id);
@@ -52,7 +60,10 @@ try {
         toolLock.runtime.image,
         'Runtime image must match the reviewed digest',
       );
-      await step('pull-immutable-runtime', () => docker('pull', runtimeImage));
+      assert.equal(runtimeImage, HARDENED_RUNTIME_IMAGE);
+      const runtimePull = await step('pull-immutable-runtime', () =>
+        pullImageWithMirrors(runtimeImage, dockerResult),
+      );
       info.runtimeImage = runtimeImage;
       const nativeImage = (readFileSync(`${target.path}/Dockerfile`, 'utf8').match(
         /^ARG NATIVE_RUNTIME_IMAGE=(.+)$/m,
@@ -62,7 +73,10 @@ try {
         toolLock.nativeLibraries.image,
         'Native donor must match the reviewed digest',
       );
-      await step('pull-immutable-native-donor', () => docker('pull', nativeImage));
+      assert.equal(nativeImage, HARDENED_NATIVE_IMAGE);
+      const nativePull = await step('pull-immutable-native-donor', () =>
+        pullImageWithMirrors(nativeImage, dockerResult),
+      );
       info.nativeRuntimeImage = nativeImage;
 
       await step('independent-docker-build', () =>
@@ -71,9 +85,9 @@ try {
           '--build-arg',
           `NODE_IMAGE=${digests[0]}`,
           '--build-arg',
-          `RUNTIME_IMAGE=${runtimeImage}`,
+          `RUNTIME_IMAGE=${runtimePull.pullReference}`,
           '--build-arg',
-          `NATIVE_RUNTIME_IMAGE=${nativeImage}`,
+          `NATIVE_RUNTIME_IMAGE=${nativePull.pullReference}`,
           '-f',
           `${target.path}/Dockerfile`,
           '-t',
@@ -95,50 +109,43 @@ try {
         assert.equal(await docker('run', '--rm', tag, 'node', '-p', 'process.getuid()'), '1000'),
       );
       await step('pinned-node-runtime', async () =>
-        assert.equal(await docker('run', '--rm', tag, 'node', '--version'), process.version),
+        assert.equal(await docker('run', '--rm', tag, 'node', '--version'), NATIVE_NODE_VERSION),
       );
 
       info.nativeRuntime = await step('native-crypto-tls-and-package-inventory', async () => {
-        const result = JSON.parse(
-          await docker(
-            'run',
-            '--rm',
-            '--network',
-            'none',
-            info.imageId,
-            'node',
-            '-e',
-            NATIVE_RUNTIME_PROBE,
-            id,
-          ),
+        const execution = await dockerResult([
+          'run',
+          '--rm',
+          '--network',
+          'none',
+          '--read-only',
+          '--cap-drop=ALL',
+          '--security-opt=no-new-privileges',
+          info.imageId,
+          'node',
+          '-e',
+          NATIVE_RUNTIME_PROBE,
+          id,
+        ]);
+        assert.equal(
+          execution.code,
+          0,
+          `Isolated native runtime proof failed: ${execution.stderr.trim().slice(0, 1500)}`,
         );
-        assert.equal(result.node, process.version);
-        assert.equal(result.uid, 1000);
-        assert.equal(result.crypto, true);
-        assert.equal(result.tls, true);
-        assert.equal(result.packageInventory, true);
-        assert.equal(result.argon2, id === 'identity');
-        return result;
+        const result = JSON.parse(execution.stdout);
+        const proof = { ...result, imageId: info.imageId };
+        assertServiceNativeRuntimeProof(proof, info.imageId, id);
+        return proof;
       });
-      info.legacyConverters = await step(
-        'removed-converters-and-unicode-runtime-proof',
-        async () => {
-          const proof = {
-            ...info.nativeRuntime.legacyConverters,
-            imageId: info.imageId,
-            runtimeImage: info.runtimeImage,
-          };
-          assertLegacyConverterEvidence(proof, info.imageId);
-          writeFileSync(
-            path.join(process.env.CI_EVIDENCE_DIR, `hardening-${id}.json`),
-            JSON.stringify(proof, null, 2) + '\n',
-          );
-          return proof;
-        },
-      );
+      await step('musl-rootfs-and-unicode-runtime-proof', async () => {
+        writeFileSync(
+          path.join(process.env.CI_EVIDENCE_DIR, `hardening-${id}.json`),
+          JSON.stringify(info.nativeRuntime, null, 2) + '\n',
+        );
+      });
       await step('no-shell-or-build-toolchain', async () => {
         const script =
-          "const fs=require('node:fs');if(['/bin/sh','/bin/bash','/usr/bin/apt','/usr/local/bin/npm','/usr/local/bin/corepack'].some(p=>fs.existsSync(p)))process.exit(1)";
+          "const fs=require('node:fs');for(const root of ['/bin','/sbin','/usr/bin','/usr/sbin','/usr/local/bin'])for(const name of ['sh','ash','bash','busybox','apk','apt','apt-get','dpkg','npm','npx','yarn','corepack']){try{fs.lstatSync(root+'/'+name);process.exit(1)}catch(error){if(error.code!=='ENOENT')throw error}}";
         await docker('run', '--rm', tag, 'node', '-e', script);
       });
       const env = runtimeEnvironment(target);
@@ -202,7 +209,7 @@ try {
         const assessment = assessUnfilteredImageScan(
           unfilteredReport,
           info.architecture,
-          info.legacyConverters,
+          info.nativeRuntime,
         );
         const { unreviewedBlocking, reviewedFindingCount } = assessment;
         // Persist bounded, redacted diagnostics BEFORE enforcing the gate.
@@ -221,7 +228,7 @@ try {
               runtimeImage: info.runtimeImage,
               architecture: info.architecture,
               scannerVersion: toolLock.tools.trivy.version,
-              hardening: info.legacyConverters,
+              hardening: info.nativeRuntime,
               scope: 'Unfiltered diagnostic inventory; never acceptance on its own.',
               ...assessment,
             },
@@ -258,19 +265,21 @@ try {
           { timeoutMs: 720000 },
         );
         const report = readJson(output);
-        const findings = trivyFindings(report);
-        const secrets = report.Results.reduce((sum, r) => sum + (r.Secrets?.length ?? 0), 0);
+        const finalAssessment = assessUnfilteredImageScan(
+          report,
+          info.architecture,
+          info.nativeRuntime,
+        );
+        const findings = finalAssessment.findings;
+        const secrets = finalAssessment.secretCount;
         const summary = {
           imageId: info.imageId,
           architecture: info.architecture,
           version: toolLock.tools.trivy.version,
           findings,
           secretCount: secrets,
-          reviewedVex: {
-            vulnerabilities: [],
-            matchedUnfilteredFindings: reviewedFindingCount,
-            removedConverterProof: info.legacyConverters,
-          },
+          excludedFindingCount: reviewedFindingCount,
+          nativeRuntime: info.nativeRuntime,
         };
         writeFileSync(
           path.join(process.env.CI_EVIDENCE_DIR, `scan-${id}.json`),
@@ -280,7 +289,7 @@ try {
         assert.equal(secrets, 0);
         assert.ok(findings.every((f) => !f.blocking));
         info.scanner = toolLock.tools.trivy.version;
-        info.reviewedVex = summary.reviewedVex;
+        info.excludedFindingCount = summary.excludedFindingCount;
       });
       await step('cyclonedx-sbom', async () => {
         const output = path.join(temporary, 'sbom.json');
@@ -293,7 +302,7 @@ try {
         assert.equal(sbom.bomFormat, 'CycloneDX');
         assert.ok(sbom.components?.length > 0);
         info.nativePackages = assertNativeSbom(sbom);
-        info.runtimePackages = assertHardenedRuntimeSbom(sbom);
+        info.runtimePackages = info.nativePackages;
         // Preserve valid package inventory without runtime/config/source fields.
         const safe = {
           bomFormat: sbom.bomFormat,

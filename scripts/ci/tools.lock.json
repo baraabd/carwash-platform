@@ -36,16 +36,47 @@
     }
   },
   "runtime": {
-    "image": "gcr.io/distroless/base-nossl-debian13@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b",
-    "sourceTag": "gcr.io/distroless/base-nossl-debian13:nonroot",
-    "scope": "Minimal glibc runtime without system OpenSSL. Final images remove four unused legacy iconv converters and prove their absence, intact package metadata and Unicode/native functionality with no runtime VEX exclusions; active HIGH, CRITICAL and UNKNOWN findings remain blocking.",
+    "image": "docker.io/library/node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
+    "sourceTag": "node:24.24.0-alpine3.25",
+    "platform": "linux/amd64",
+    "distribution": {
+      "id": "alpine",
+      "version": "3.25.0"
+    },
+    "nativeRuntimeLock": "scripts/ci/native-runtime.lock.json",
+    "profile": "runtime",
+    "sourceManifestDigest": "sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53",
+    "scope": "The exact official Node musl binary and authenticated Alpine runtime payload are assembled into a nonroot scratch image. Original selected APK records, payload checksums and Node licensing remain verifiable. The final image has no glibc, shell, package manager or system OpenSSL; each final artifact must pass native, Unicode, crypto and package-inventory proofs. HIGH, CRITICAL and UNKNOWN vulnerabilities and secrets remain blocking without VEX exclusions.",
     "resolvedOn": "2026-12-12"
   },
   "nativeLibraries": {
-    "image": "gcr.io/distroless/cc-debian13@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd",
+    "image": "docker.io/library/node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
+    "sourceTag": "node:24.24.0-alpine3.25",
     "platform": "linux/amd64",
-    "packageVersion": "14.2.0-19",
-    "packages": ["libgcc-s1", "libstdc++6"],
-    "note": "Only these Debian 13 ABI libraries, original package records and licenses are copied. The donor is not the final runtime layer."
+    "distribution": {
+      "id": "alpine",
+      "version": "3.25.0"
+    },
+    "nativeRuntimeLock": "scripts/ci/native-runtime.lock.json",
+    "profile": "runtime",
+    "packages": [
+      "alpine-baselayout-data",
+      "alpine-keys",
+      "alpine-release",
+      "ca-certificates-bundle",
+      "libgcc",
+      "libstdc++",
+      "musl"
+    ],
+    "packageVersions": {
+      "alpine-baselayout-data": "3.8.0-r0",
+      "alpine-keys": "2.6-r0",
+      "alpine-release": "3.25.0-r0",
+      "ca-certificates-bundle": "20261020-r0",
+      "libgcc": "15.2.0-r9",
+      "libstdc++": "15.2.0-r9",
+      "musl": "1.2.6-r7"
+    },
+    "note": "This immutable donor supplies the seven runtime-profile Alpine packages and their original APK records to the shared rootfs assembler. Only the verified payload and selected metadata enter the scratch image; build tools and donor system OpenSSL are excluded. Migration images use the separately verified migration profile from the same native lock."
   }
 }

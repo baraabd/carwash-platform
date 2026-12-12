@@ -29,10 +29,67 @@ Branch/ruleset configuration is separate from source code. A repository administ
 
 No production deployment, automatic merge, full browser application, high availability or load certification is introduced. F010 remains dependent on accepted F009 and identified approved HTML references.
 
-## Runtime image correction discovered by the new gate
+## Historical runtime image correction discovered by the new gate
 
 The first actual F009 container scan rejected the prior Debian 12 Node runtime for operating-system and bundled npm-toolchain advisories. No finding was ignored. The build still uses the exact F002 Node image; deployment now uses the reviewed digest of `gcr.io/distroless/cc-debian13:nonroot`, copies only that build's exact Node binary and the existing production-only `pnpm deploy` tree, and runs as UID/GID 1000. The runtime contains no shell, package manager or Corepack. The final image is rescanned; a clean base alone cannot accept the application image.
 
 The official distroless runtime model and maintained Debian 13 image list are documented in the GoogleContainerTools/distroless repository. The pinned digest was retrieved and scanned in diagnostic run `36350408049`; that diagnostic is not F009 acceptance. The digest is recorded in `scripts/ci/tools.lock.json` and every Dockerfile, including the root compatibility Dockerfile and the generator. Image acceptance additionally verifies the Node version and absence of build tools. JSON-vector health checks replace shell-form health checks because a shell is intentionally absent.
 
 The layer guard now checks the **last USER in the final runtime stage**, accepting only the established named user or the explicit unprivileged UID/GID. Regression tests reject root overrides. Service-template hashes were intentionally updated for these Docker-only changes, not for any approved HTML or visual reference. All earlier design locks remain unchanged.
+
+## 12 December 2026: replace the native runtime with supported musl
+
+PR #153 supersedes the earlier distroless/glibc runtime and separate Debian
+migration rootfs. The last glibc candidate remained blocked by actual native
+image findings. Removing converters did not resolve the remaining catalog and
+converter vulnerabilities. No severity change, scanner exclusion, vulnerability
+suppression or custom glibc fork is accepted.
+
+Node is now pinned to the official **24.24.0** security release, pnpm remains
+**10.32.1**, and the official `node:24.24.0-alpine3.25` donor is locked by its
+OCI index and linux/amd64 manifest digests. The same donor supplies the Node
+binary and native libraries. The three recorded image roles remain distinct
+provenance inputs even though their reviewed immutable source agrees. Official
+mirror fallback must preserve both the digest and acquired repository identity.
+
+A pristine donor stage assembles a scratch rootfs before dependency installation.
+`scripts/ci/native-runtime.lock.json` locks the Node binary and license, full
+source APK database, original selected APK records, package payload hashes,
+file modes, symlinks, source revision and platform. The runtime has seven APK
+packages and uses Node's bundled OpenSSL. Migration adds `libcrypto3`, `libssl3`
+and `zlib`, plus the owner's pinned Prisma 7.10 musl engine. No shell, package
+manager, BusyBox, glibc or glibc compatibility loader is retained. All final
+processes retain UID/GID 1000 and the owner-specific migration credential rules.
+
+The original APK records retain their file inventory, license and source fields.
+The receipt explicitly records the fixed omission of Docker-managed host/network
+files and the unused OS-login shadow file. Every retained file is hashed as the
+final unprivileged user. The three runtime-mounted network paths cannot be
+compared to donor-layer bytes in a Docker RUN; they are neither copied nor
+claimed as verified final files. Shadow is verified in the donor, then omitted.
+
+The actual final-image probes verify the supported kernel, exact Node/engine
+ABI, loaded native closure, APK records, retained bytes, TLS, UTF-8, Arabic/ICU,
+and Argon2 compatibility with an old glibc-produced hash. Migration additionally
+executes the exact Rust schema engine and repeats its dependency closure check.
+Authentic final-image SBOMs and complete image scans remain required. Every HIGH,
+CRITICAL or UNKNOWN finding and every secret still blocks acceptance.
+
+Node 24.24 documents musl x64 as Tier 2 on Linux kernel **6.12 or newer** with
+musl **1.2.5 or newer**. Linux container hosts must satisfy that boundary; this
+does not change native Windows development into a Linux environment. Local
+Docker installations must supply a supported Linux VM/WSL kernel for these
+images. No hosted deployment is enabled by this architecture change.
+
+Acceptance is the complete CI result for the final candidate. The earlier
+local tests, rootfs-only scans and previous PR source do not certify new full
+application images or a production launch.
+
+Primary references:
+
+- [Node 24.24.0 release](https://nodejs.org/en/blog/release/v24.24.0)
+- [December 2026 security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+- [Exact Node 24.24 platform support](https://github.com/nodejs/node/blob/v24.24.0/BUILDING.md)
+- [Official Node image source](https://github.com/nodejs/docker-node/tree/b2c4882ec26580c99b471818debd76e04aac40d7)
+- [Alpine release support](https://alpinelinux.org/releases/)
+- [Prisma Docker deployment and musl compatibility](https://www.prisma.io/docs/guides/v7/deployment/docker)

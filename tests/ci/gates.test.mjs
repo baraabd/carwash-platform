@@ -274,8 +274,11 @@ test('all runtime Dockerfiles use the reviewed digest, numeric identity and exac
   for (const file of ['Dockerfile', ...inventory().targets.map((t) => `${t.path}/Dockerfile`)]) {
     const source = readFileSync(path.join(ROOT, file), 'utf8');
     assert.ok(source.includes(`ARG RUNTIME_IMAGE=${lock.runtime.image}`));
-    assert.ok(source.includes('FROM ${RUNTIME_IMAGE} AS runner'));
-    assert.ok(source.includes('COPY --from=builder /usr/local/bin/node /usr/local/bin/node'));
+    assert.ok(source.includes('FROM ${RUNTIME_IMAGE} AS runtime_node'));
+    assert.ok(source.includes('COPY --from=runtime_node /usr/local/bin/node /usr/local/bin/node'));
+    assert.ok(source.includes('FROM scratch AS runner'));
+    assert.ok(source.includes('COPY --from=native_rootfs /runtime-rootfs /'));
+    assert.ok(source.includes('"--profile", "runtime"'));
     assert.match(source, /^USER 1000:1000$/m);
     assert.ok(source.includes('CMD ["node", "-e",'));
   }

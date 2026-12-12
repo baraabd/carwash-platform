@@ -40,13 +40,13 @@ async function withToolchainFixture(mutate, body) {
     await mkdir(path.join(dir, 'docs'), { recursive: true });
 
     const files = {
-      '.nvmrc': '24.21.0\n',
+      '.nvmrc': '24.24.0\n',
       'package.json': JSON.stringify(
         {
           name: 'fixture',
           private: true,
           packageManager: 'pnpm@10.32.1',
-          engines: { node: '>=24 <25', pnpm: '>=10.32.1 <11' },
+          engines: { node: '>=24.24.0 <25', pnpm: '>=10.32.1 <11' },
           devDependencies: { typescript: '5.9.3' },
         },
         null,
@@ -61,7 +61,7 @@ async function withToolchainFixture(mutate, body) {
       'pnpm-workspace.yaml':
         "packages:\n  - 'services/*'\n\nonlyBuiltDependencies:\n  - 'prisma'\n",
       'docs/DEPENDENCY_POLICY_AR.md': '| `prisma` | CLI | reviewed |\n',
-      Dockerfile: 'ARG NODE_IMAGE=node:24.21.0-bookworm-slim\nFROM ${NODE_IMAGE}\n',
+      Dockerfile: 'ARG NODE_IMAGE=node:24.24.0-alpine3.25\nFROM ${NODE_IMAGE}\n',
       '.github/workflows/ci.yml': [
         'jobs:',
         '  build:',
@@ -86,12 +86,12 @@ async function withToolchainFixture(mutate, body) {
   }
 }
 
-const AT_PIN = ['--observed-node', '24.21.0', '--observed-pnpm', '10.32.1'];
+const AT_PIN = ['--observed-node', '24.24.0', '--observed-pnpm', '10.32.1'];
 
 test('the real repository satisfies its own toolchain declaration', async () => {
   const { code, output } = run(TOOLCHAIN, ['--config-only']);
   assert.equal(code, 0, `config checks must pass on the committed tree:\n${output}`);
-  assert.match(output, /Authoritative toolchain: Node 24\.21\.0, pnpm 10\.32\.1/);
+  assert.match(output, /Authoritative toolchain: Node 24\.24\.0, pnpm 10\.32\.1/);
 });
 
 test('a clean fixture passes every group', async () => {
@@ -118,7 +118,7 @@ test('a wrong running Node version fails', async () => {
       ]);
       assert.equal(code, 1);
       assert.match(output, /FAIL running Node matches \.nvmrc/);
-      assert.match(output, /running 20\.18\.1, declared 24\.21\.0/);
+      assert.match(output, /running 20\.18\.1, declared 24\.24\.0/);
     },
   );
 });
@@ -131,7 +131,7 @@ test('a wrong running pnpm version fails', async () => {
         '--root',
         dir,
         '--observed-node',
-        '24.21.0',
+        '24.24.0',
         '--observed-pnpm',
         '9.15.0',
       ]);
@@ -180,7 +180,7 @@ test('a pnpm major outside the approved line fails', async () => {
         '--root',
         dir,
         '--observed-node',
-        '24.21.0',
+        '24.24.0',
         '--observed-pnpm',
         '12.6.0',
       ]);
@@ -209,7 +209,7 @@ test('an engines range that excludes the pin fails', async () => {
   await withToolchainFixture(
     (files) => {
       const manifest = JSON.parse(files['package.json']);
-      manifest.engines.node = '>=24.22.0 <25';
+      manifest.engines.node = '>=24.25.0 <25';
       files['package.json'] = JSON.stringify(manifest, null, 2);
     },
     (dir) => {
@@ -269,13 +269,13 @@ test('a TypeScript older than the strict baseline fails', async () => {
 test('a Dockerfile base image that drifts from .nvmrc fails', async () => {
   await withToolchainFixture(
     (files) => {
-      files['Dockerfile'] = 'ARG NODE_IMAGE=node:24.12.0-bookworm-slim\nFROM ${NODE_IMAGE}\n';
+      files['Dockerfile'] = 'ARG NODE_IMAGE=node:24.12.0-alpine3.25\nFROM ${NODE_IMAGE}\n';
     },
     (dir) => {
       const { code, output } = run(TOOLCHAIN, ['--root', dir, ...AT_PIN]);
       assert.equal(code, 1);
       assert.match(output, /FAIL Dockerfile base image matches \.nvmrc/);
-      assert.match(output, /found "node:24\.12\.0-bookworm-slim"/);
+      assert.match(output, /found "node:24\.12\.0-alpine3\.25"/);
     },
   );
 });

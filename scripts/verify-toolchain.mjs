@@ -221,7 +221,7 @@ if (manifest) {
  * expected base image is derived from `.nvmrc`, so bumping Node is a one-line
  * change plus whatever this check then reports as stale.
  */
-const expectedImage = nodeVersion ? `node:${nodeVersion}-bookworm-slim` : null;
+const expectedImage = nodeVersion ? `node:${nodeVersion}-alpine3.25` : null;
 const IMAGE_CONSUMERS = [
   ['Dockerfile', /^ARG NODE_IMAGE=(\S+)$/m],
   ['scripts/check-images.mjs', /^const NODE_IMAGE = '([^']+)';$/m],

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildImage } from '../../scripts/check-images.mjs';
 
-const nodeTag = 'node:24.21.0-bookworm-slim';
+const nodeTag = 'node:24.24.0-alpine3.25';
 const mirror = 'public.ecr.aws/docker/library';
 const digest = `sha256:${'a'.repeat(64)}`;
 const ok = (stdout = '') => ({ code: 0, outcome: 'exited', stdout, stderr: '' });

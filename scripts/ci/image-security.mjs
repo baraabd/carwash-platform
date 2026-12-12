@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { trivyFindings } from './policy.mjs';
-import { assertLegacyConverterEvidence } from './runtime-hardening.mjs';
+import { assertNativeRuntimeProof } from './runtime-hardening.mjs';
 
-// The refreshed vendor runtime fixes the previously assessed libc findings.
-// Historical VEX records do not authorize an exclusion for a different build.
+// The musl rootfs removes glibc as a component. Historical glibc VEX records
+// cannot authorize an exclusion in this image or a different build.
 // Preserve the full scan and block every active HIGH, CRITICAL or UNKNOWN.
 export function assessUnfilteredImageScan(report, architecture, hardening) {
   const findings = trivyFindings(report);
   // A detached proof from a different build, partial paths, a different base or
   // modified package inventory cannot change the unfiltered verdict.
   if (hardening !== undefined) {
-    assertLegacyConverterEvidence(hardening, report.Metadata?.ImageID);
+    assertNativeRuntimeProof(hardening, report.Metadata?.ImageID);
     assert.equal(hardening.architecture, architecture);
+    assert.equal(report.ArtifactType, 'container_image');
+    assert.equal(report.Metadata.OS?.Family, hardening.receipt.distribution.id);
+    assert.equal(report.Metadata.OS?.Name, hardening.receipt.distribution.version);
   }
   const secretCount = report.Results.reduce((sum, result) => {
     assert.ok(result.Secrets === undefined || Array.isArray(result.Secrets));

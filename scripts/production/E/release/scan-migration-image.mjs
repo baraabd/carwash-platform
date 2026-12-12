@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /** Scan the actual pulled migration digest; runtime-image evidence cannot replace this gate. */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, tool, toolLock, git } from '../../../ci/runtime.mjs';
 import { trivyFindings } from '../../../ci/policy.mjs';
-import { assessMigrationConverterFindings } from './migration-vulnerability-assessment.mjs';
+import { assertHardenedRuntimeSbom } from '../../../ci/runtime-hardening.mjs';
 import {
   MIGRATION_RUNTIME_LOCK,
   MIGRATION_RUNTIME_PROBE,
@@ -32,18 +33,91 @@ export function assessMigrationScan(report, imageId, migrationProof) {
   if (migrationProof !== undefined) {
     assertMigrationRuntimeProof(migrationProof, imageId);
     assert.equal(report.Metadata.OS.Family, MIGRATION_RUNTIME_LOCK.distribution.id);
-    assert.match(report.Metadata.OS.Name ?? '', /^12(?:\.\d+)?$/);
+    assert.equal(report.Metadata.OS.Name, MIGRATION_RUNTIME_LOCK.distribution.version);
   }
-  const assessments = assessMigrationConverterFindings(report, imageId, migrationProof);
-  const assessedIndexes = new Set(assessments.map((assessment) => assessment.findingIndex));
-  // Keep every unfiltered finding, including its original blocking flag. Only
-  // exact image/package-bound missing-code assessments affect this gate's list.
+  // The musl rootfs has no active vulnerability exemptions. Every finding remains visible.
   return {
     findings,
-    assessments,
+    assessments: [],
     secretCount,
-    blocking: findings.filter((finding, index) => finding.blocking && !assessedIndexes.has(index)),
+    blocking: findings.filter((finding) => finding.blocking),
   };
+}
+
+/** Preserve an actual CycloneDX inventory without image environment or scan payloads. */
+export function assessMigrationSbom(sbom) {
+  const packages = assertHardenedRuntimeSbom(sbom, 'migration');
+  assert.match(sbom.specVersion ?? '', /^\d+\.\d+$/);
+  assert.ok(Number.isSafeInteger(sbom.version) && sbom.version >= 1);
+  assert.ok(sbom.metadata?.component && typeof sbom.metadata.component === 'object');
+  const component = (entry) => {
+    assert.ok(entry && typeof entry === 'object');
+    return Object.fromEntries(
+      ['type', 'bom-ref', 'group', 'name', 'version', 'purl', 'hashes', 'licenses']
+        .filter((key) => entry[key] !== undefined)
+        .map((key) => [key, entry[key]]),
+    );
+  };
+  assert.ok(sbom.dependencies === undefined || Array.isArray(sbom.dependencies));
+  const dependencies = (sbom.dependencies ?? []).map((entry) => {
+    assert.equal(typeof entry.ref, 'string');
+    assert.ok(entry.dependsOn === undefined || Array.isArray(entry.dependsOn));
+    assert.ok((entry.dependsOn ?? []).every((dependency) => typeof dependency === 'string'));
+    return { ref: entry.ref, dependsOn: entry.dependsOn ?? [] };
+  });
+  return {
+    packages,
+    document: {
+      bomFormat: sbom.bomFormat,
+      specVersion: sbom.specVersion,
+      version: sbom.version,
+      serialNumber: sbom.serialNumber,
+      metadata: { component: component(sbom.metadata.component) },
+      components: sbom.components.map(component),
+      dependencies,
+    },
+  };
+}
+
+/** Optional diagnostic for obtaining the official immutable engine checksum.
+ * An unavailable endpoint is recorded as unavailable, never as verification.
+ * A returned valid checksum is compared with the actual image below and a
+ * mismatch is fatal. Neither redirects nor environment mirror URLs are used.
+ */
+export async function readMigrationVendorChecksum(request = fetch) {
+  const { engineRevision, engineTarget } = MIGRATION_RUNTIME_LOCK.prisma;
+  const url = `https://binaries.prisma.sh/all_commits/${engineRevision}/${engineTarget}/schema-engine.sha256`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await request(url, {
+      signal: controller.signal,
+      redirect: 'error',
+      credentials: 'omit',
+    });
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel();
+      return { url, status: 'unavailable', httpStatus: response.status, verified: false };
+    }
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of response.body) {
+      length += chunk.length;
+      if (length > 1024)
+        return { url, status: 'unavailable', reason: 'response-too-large', verified: false };
+      chunks.push(Buffer.from(chunk));
+    }
+    const match = /^([a-f0-9]{64})(?:[ \t]+[A-Za-z0-9_.-]+)?\s*$/.exec(
+      Buffer.concat(chunks).toString('utf8'),
+    );
+    if (!match)
+      return { url, status: 'unavailable', reason: 'malformed-checksum', verified: false };
+    return { url, status: 'available', sha256: match[1], verified: false };
+  } catch {
+    return { url, status: 'unavailable', reason: 'request-failed', verified: false };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function run(partFile, reportFile) {
@@ -114,6 +188,18 @@ async function run(partFile, reportFile) {
     const migrationProof = { ...JSON.parse(probe.stdout.trim()), imageId: image.Id };
     assertMigrationRuntimeProof(migrationProof, image.Id);
     evidence.migrationRuntime = migrationProof;
+    evidence.vendorEngineChecksum = await readMigrationVendorChecksum();
+    if (evidence.vendorEngineChecksum.status === 'available') {
+      assert.equal(
+        migrationProof.receipt.schemaEngine.sha256,
+        evidence.vendorEngineChecksum.sha256,
+        'Actual migration schema engine differs from the official revision checksum',
+      );
+      evidence.vendorEngineChecksum.verified = true;
+    }
+    console.log(
+      JSON.stringify({ event: 'migration-engine-checksum', ...evidence.vendorEngineChecksum }),
+    );
     const output = path.join(directory, 'raw.json');
     const scanned = await command(
       tool('trivy'),
@@ -146,6 +232,24 @@ async function run(partFile, reportFile) {
       migrationProof,
     );
     Object.assign(evidence, assessment);
+    const sbomOutput = path.join(directory, 'sbom.json');
+    const sbomScan = await command(
+      tool('trivy'),
+      ['image', '--format', 'cyclonedx', '--output', sbomOutput, '--timeout', '10m', image.Id],
+      { capture: true, timeoutMs: 720000 },
+    );
+    assert.equal(sbomScan.code, 0, 'Migration SBOM generation failed');
+    const sbom = assessMigrationSbom(JSON.parse(readFileSync(sbomOutput, 'utf8')));
+    const sbomBytes = `${JSON.stringify(sbom.document, null, 2)}\n`;
+    const sbomFile = reportFile.replace(/\.json$/, '') + '-sbom.json';
+    writeFileSync(sbomFile, sbomBytes);
+    evidence.sbom = {
+      file: path.basename(sbomFile),
+      imageId: image.Id,
+      sha256: createHash('sha256').update(sbomBytes).digest('hex'),
+      componentCount: sbom.document.components.length,
+      packages: sbom.packages,
+    };
     assert.equal(assessment.secretCount, 0, 'Migration image contains a secret finding');
     assert.deepEqual(assessment.blocking, [], 'Migration image has blocking vulnerabilities');
     evidence.accepted = true;
