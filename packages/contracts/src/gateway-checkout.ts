@@ -21,6 +21,16 @@ export const CUSTOMER_CHECKOUT_GATEWAY_ROUTES: readonly GatewayRoute[] = [
     pathPatterns: { idempotencyKey: /^[A-Za-z0-9_-]{16,128}$/ },
   },
   {
+    id: 'customer.bookings.abandon-create',
+    method: 'POST',
+    path: '/customer/bookings/by-request/:idempotencyKey/abandon',
+    owner: 'booking',
+    upstream: '/internal/v1/booking/bookings/by-request/:idempotencyKey/abandon',
+    permission: 'bookings.create:self',
+    idempotency: 'required',
+    pathPatterns: { idempotencyKey: /^[A-Za-z0-9_-]{16,128}$/ },
+  },
+  {
     id: 'customer.holds.create',
     method: 'POST',
     path: '/customer/booking-holds',

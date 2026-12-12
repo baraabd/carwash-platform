@@ -17,7 +17,7 @@ itself deploy the platform or issue production authorization.
 
 | Boundary | Failure before this change | Enforced behavior |
 | --- | --- | --- |
-| Pull-request coverage | Artifact and recovery workflows could be absent from a `develop` pull request, or from a change outside their path filters. | Both workflows run for every pull request to `develop` and `main`. The artifact aggregate accepts only the successful path selected by the event and branch. |
+| Pull-request coverage | Artifact and recovery workflows could be absent from a `develop` pull request, or from a change outside their path filters. | Both workflows run for every pull request to `develop` and `main`. The artifact aggregate requires successful policy selection and the complete selected path. Publication additionally requires the explicit manual and repository opt-ins. |
 | Partial workflow retries | The F010 aggregate selected only the current attempt's artifacts, losing evidence from a successful producer reused during a retry. | Each producer exposes its immutable uploaded artifact ID. The aggregate requires both successful producers and valid distinct IDs before downloading their exact evidence, then checks the source and parity results. |
 | Candidate provenance | A gate or build could change source after the initial check while retaining the earlier commit identity in its evidence. | Relevant source must be clean and remain on the same commit and tree before and after the operation. Source drift cannot produce a passing receipt. |
 | Release manifest | A small digest map could stand in for the complete release and use a different authorization digest. | The barrier reads the full hashed release manifest, checks every catalog runtime and migration artifact, and uses its canonical digest for authorization. |
@@ -36,12 +36,17 @@ registry, verifies the resulting digest and provenance, pulls by digest, and
 rehearses the migration image against PostgreSQL where applicable. Assembly
 rejects incomplete inventories and inconsistent source or base-image metadata.
 
-`Release artifacts verified` is an unconditional aggregate. For a pull request
-or a `develop` push, rehearsal must succeed and publication must be skipped.
-For a `main` push or a manual run on `main`, publication must succeed and
-rehearsal must be skipped. A skipped, cancelled, missing or failed selected path
-cannot pass the aggregate. Publication keeps its existing main-only permission
-boundary.
+`Release artifacts verified` is an unconditional aggregate. The owner's
+2026-12-12 local-development policy makes publication default-off. For every pull
+request, every `main` or `develop` push, and default manual runs, rehearsal must
+succeed and publication must be skipped. A future publication requires a manual
+run of `p07-release-artifacts.yml` on `main` with `publish: true` and repository
+variable `CW_RELEASE_PUBLISH_ENABLED` set to the exact lowercase string `true`.
+Only then must publication succeed and rehearsal be skipped. A skipped,
+cancelled, missing or failed selector or selected path cannot pass the aggregate.
+The reusable build independently enforces the event, branch, original dispatch
+input, repository opt-in and caller workflow identity before registry operations.
+No hosting deployment is performed. See the [local development policy](E/LOCAL_ONLY_DEVELOPMENT_2026-12-12.md).
 
 `Data-plane recovery drill` runs the real disposable database, broker, cache,
 object-storage and monitoring recovery scenarios. Its report contains measured

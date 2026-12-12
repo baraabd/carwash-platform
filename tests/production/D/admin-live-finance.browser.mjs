@@ -16,6 +16,8 @@
  *     are Booking's own test doubles (services/booking/test/support), so a
  *     real Booking record can be created through Booking's HTTP API;
  *   - Billing's Pricing upstream is a quote double defined below;
+ *   - O1/O2 fix the browser's reporting day to the real Booking fixture's
+ *     slot day; owner, authentication and expiry clocks remain wall-clock;
  *   - Dispatch's assignment is opened through Dispatch's own inbox effect
  *     (holdChangedConsumerParts), Reporting rows through Reporting's own
  *     projector and the notification intent through Communications' own
@@ -411,14 +413,14 @@ function reportingFactsFor(booking, customerId) {
   ];
 }
 
-/** Assignment timing facts for synthetic jobs starting today, with known durations. */
-function timingFacts(minutesToAssign) {
+/** Assignment timing facts on the selected reporting day, with known durations. */
+function timingFacts(minutesToAssign, reportingInstant) {
   const live = dist('reporting', 'domain/live-operations.js');
   const zoneId = randomUUID();
   const facts = [];
   minutesToAssign.forEach((m, i) => {
     const created = Date.now() - 90 * MIN;
-    const startsAt = reportingToday(14 * 60 + i * 30);
+    const startsAt = reportingDay(reportingInstant, 14 * 60 + i * 30);
     const base = {
       assignmentId: randomUUID(),
       bookingId: randomUUID(),
@@ -561,9 +563,11 @@ async function pendingStatementFor(subject) {
   return recorded.body;
 }
 
-function reportingToday(minutes) {
-  const now = new Date();
-  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0) + minutes * MIN;
+function reportingDay(instant, minutes) {
+  return (
+    Date.UTC(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate(), 0, 0) +
+    minutes * MIN
+  );
 }
 
 /** Owner audit rows, read with the owner's runtime identity (test evidence only). */
@@ -607,6 +611,12 @@ async function asUser(principal, options = {}) {
     ...(state ? { storageState: state } : {}),
   });
   const page = await browserContext.newPage();
+  // Booking's double issues a slot three hours ahead. After 21:00 UTC that
+  // slot is tomorrow, so pin the console's reporting day to the real fixture
+  // slot instead of assuming it belongs to the runner's current UTC day.
+  // Only browser Date is fixed: timers, service/auth clocks and owner reads
+  // remain real. Reporting must still apply its unchanged UTC filter.
+  if (options.reportingInstant) await page.clock.setFixedTime(options.reportingInstant);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(stack.origin);
@@ -722,8 +732,12 @@ test('O1: operations — dashboard KPIs equal Reporting, live assignment, offer/
   const operations = principals.operations;
   const customer = principals.customer;
   const booking = await createBooking(customer);
+  const reportingInstant = new Date(booking.startsAt);
   await openAssignment(booking);
-  await project([...reportingFactsFor(booking, customer.subject), ...timingFacts([3, 5, 9])]);
+  await project([
+    ...reportingFactsFor(booking, customer.subject),
+    ...timingFacts([3, 5, 9], reportingInstant),
+  ]);
   await notifyConfirmed(booking, customer.subject);
 
   const { OperationsQueries } = dist('reporting', 'application/operations.service.js');
@@ -735,13 +749,13 @@ test('O1: operations — dashboard KPIs equal Reporting, live assignment, offer/
     now: () => new Date(),
   });
 
-  const { page, browserContext, errors } = await asUser(operations);
+  const { page, browserContext, errors } = await asUser(operations, { reportingInstant });
   try {
     await page.waitForURL(/#\/dashboard$/);
     await page.locator('#dashboardKpis .kpi').first().waitFor();
     // Same published UTC day the console asks Reporting for; display locale is separate.
-    const from = new Date(reportingToday(0)).toISOString();
-    const to = new Date(reportingToday(24 * 60)).toISOString();
+    const from = new Date(reportingDay(reportingInstant, 0)).toISOString();
+    const to = new Date(reportingDay(reportingInstant, 24 * 60)).toISOString();
     const expected = await queries.operationsKpis({ from, to, zoneId: undefined });
     const cards = await page.locator('#dashboardKpis .kpi b').allInnerTexts();
     const total = [...expected.bookingsByStatus.values()].reduce((a, b) => a + b, 0);
@@ -753,7 +767,27 @@ test('O1: operations — dashboard KPIs equal Reporting, live assignment, offer/
     report.accessibility.dashboard = await axe(page);
 
     // Live table: Dispatch is the source of the technician column.
+    const bookingResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/admin/operations/bookings',
+    );
     await page.locator('.nav button[data-screen="bookings"]').click();
+    const discovered = await bookingResponse;
+    const discoveryWindow = new URL(discovered.url()).searchParams;
+    assert.equal(Date.parse(discoveryWindow.get('from')), Date.parse(from));
+    assert.equal(Date.parse(discoveryWindow.get('to')), Date.parse(to));
+    assert.equal(discovered.status(), 200);
+    assert.ok((await discovered.json()).items.some((item) => item.bookingId === booking.bookingId));
+    // The fixture clock must not hide a broken owner filter: the preceding
+    // UTC day must exclude this same booking, including month/year rollover.
+    const preceding = await queries.bookings({
+      from: new Date(reportingDay(reportingInstant, -24 * 60)).toISOString(),
+      to: from,
+      zoneId: undefined,
+      status: undefined,
+      limit: undefined,
+      cursor: undefined,
+    });
+    assert.ok(!preceding.items.some((item) => item.bookingId === booking.bookingId));
     const row = page.locator(`#bookingRows tr[data-booking="${booking.bookingId}"]`);
     await row.waitFor();
     await row.locator('td[data-assignment="UNASSIGNED"]').waitFor();
@@ -850,7 +884,9 @@ test('O2: operations — a lost answer is UNKNOWN; only the same command is rese
   const booking = await createBooking(customer);
   await openAssignment(booking);
   await project(reportingFactsFor(booking, customer.subject));
-  const { page, browserContext, errors } = await asUser(operations);
+  const { page, browserContext, errors } = await asUser(operations, {
+    reportingInstant: new Date(booking.startsAt),
+  });
   try {
     await page.goto(`${stack.origin}/#/bookings`);
     const row = page.locator(`#bookingRows tr[data-booking="${booking.bookingId}"]`);

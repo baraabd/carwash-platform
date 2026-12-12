@@ -122,6 +122,23 @@ export class BookingController {
     return bookingView(view.booking, view.saga, await this.changes.openChange(view.booking.id));
   }
 
+  @Post('bookings/by-request/:idempotencyKey/abandon')
+  async abandonCreate(
+    @Req() req: HeaderBag,
+    @Param('idempotencyKey') key: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: StatusResponse,
+  ) {
+    const result = await this.bookings.abandonCreate(
+      await this.actors.resolve(req),
+      key,
+      req.headers['idempotency-key'],
+      body,
+    );
+    res.status(200);
+    return result;
+  }
+
   /** P04-C3: cancel a confirmed booking (customer: own booking; staff: any). */
   @Post('bookings/:bookingId/cancellation')
   async cancel(

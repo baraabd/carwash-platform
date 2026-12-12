@@ -21,8 +21,13 @@ export interface RequestKey {
 export type RequestClaim =
   | { readonly kind: 'NEW' | 'TAKEN_OVER'; readonly bookingId: string; readonly fence: number }
   | { readonly kind: 'BOUND'; readonly bookingId: string }
+  /** The owner permanently fenced this key before any booking was bound. */
+  | { readonly kind: 'ABANDONED' }
   | { readonly kind: 'IN_PROGRESS' }
   | { readonly kind: 'CONFLICT' };
+
+export type RequestAbandonment =
+  { readonly kind: 'ABANDONED' } | { readonly kind: 'BOUND'; readonly bookingId: string };
 
 export type InsertBookingResult =
   | 'CREATED'
@@ -77,6 +82,18 @@ export interface BookingStore {
   ): Promise<RequestClaim>;
   /** Capture failed definitively: forget the claim (failures are not cached). */
   abandonRequest(key: RequestKey, fence: number): Promise<void>;
+  /**
+   * Permanently retire an ambiguous create key, serialized with claim/binding.
+   * An already-bound booking is returned unchanged. Capture performs reads
+   * only; after retirement its stale fence cannot start a booking saga.
+   */
+  fenceCreateRequest(
+    owner: PrincipalRef,
+    key: string,
+    candidateBookingId: string,
+    now: Date,
+    correlationId: string,
+  ): Promise<RequestAbandonment>;
   /** Booking + saga + claim binding + audit, atomically, only while the claim is ours. */
   insertBooking(
     booking: Booking,
@@ -89,7 +106,10 @@ export interface BookingStore {
   findRequest(
     owner: PrincipalRef,
     key: string,
-  ): Promise<{ readonly state: 'CLAIMED' | 'BOUND'; readonly bookingId: string } | null>;
+  ): Promise<{
+    readonly state: 'CLAIMED' | 'BOUND' | 'ABANDONED';
+    readonly bookingId: string;
+  } | null>;
   /** Newest first, strictly after the cursor, with principal kind AND subject fenced in SQL. */
   listOwned(
     owner: PrincipalRef,

@@ -24,11 +24,11 @@ test('unfiltered clean inventory is explicit rather than missing evidence', () =
   for (const invalid of [{}, { SchemaVersion: 2, Results: [] }])
     assert.throws(() => assessUnfilteredImageScan(invalid, 'amd64'));
 });
-test('only the reviewed exact amd64 glibc finding is eligible for VEX evaluation', () => {
+test('historical runtime VEX does not authorize an exclusion after the vendor refresh', () => {
   const result = assessUnfilteredImageScan(report([reviewedFinding()]), 'amd64');
   assert.equal(result.findings[0].blocking, true);
-  assert.equal(result.reviewedFindingCount, 1);
-  assert.deepEqual(result.unreviewedBlocking, []);
+  assert.equal(result.reviewedFindingCount, 0);
+  assert.deepEqual(result.unreviewedBlocking, result.findings);
 });
 test('both reported OpenSSL CVEs remain blocking alongside the reviewed finding', () => {
   const vulnerabilities = ['CVE-2026-75804', 'CVE-2026-84782'].map((id) => ({
@@ -42,16 +42,31 @@ test('both reported OpenSSL CVEs remain blocking alongside the reviewed finding'
     report([reviewedFinding(), ...vulnerabilities]),
     'amd64',
   );
-  assert.equal(result.reviewedFindingCount, 1);
-  assert.equal(result.unreviewedBlocking.length, 2);
+  assert.equal(result.reviewedFindingCount, 0);
+  assert.equal(result.unreviewedBlocking.length, 3);
   assert.deepEqual(
     result.unreviewedBlocking.map((v) => v.id),
-    vulnerabilities.map((v) => v.VulnerabilityID),
+    [reviewedFinding(), ...vulnerabilities].map((v) => v.VulnerabilityID),
   );
 });
 test('UNKNOWN findings do not receive a blanket exemption', () => {
   const finding = { ...reviewedFinding(), VulnerabilityID: 'CVE-2099-10000' };
   assert.equal(assessUnfilteredImageScan(report([finding]), 'amd64').unreviewedBlocking.length, 1);
+});
+test('new unfixed glibc findings remain blocking on the refreshed vendor package', () => {
+  const findings = ['CVE-2026-145112', 'CVE-2026-146837', 'CVE-2026-146838'].map((id) => ({
+    ...reviewedFinding(),
+    VulnerabilityID: id,
+    InstalledVersion: '2.41-12+deb13u6',
+    PkgIdentifier: {
+      PURL: 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u6?arch=amd64&distro=debian-13.8',
+    },
+  }));
+  const current = report(findings);
+  current.Metadata.OS.Name = '13.8';
+  const result = assessUnfilteredImageScan(current, 'amd64');
+  assert.equal(result.reviewedFindingCount, 0);
+  assert.equal(result.unreviewedBlocking.length, 3);
 });
 test('CVE matching cannot exempt another package, version or missing PURL', () => {
   for (const change of [

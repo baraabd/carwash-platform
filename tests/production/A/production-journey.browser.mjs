@@ -332,6 +332,49 @@ try {
     await recovery.context.close();
   }
 
+  const offline = harness();
+  const retired = await contextFor(offline);
+  try {
+    await sevenSteps(retired.page, origin);
+    offline.state.override = (request) => {
+      if (request.path.endsWith('/bookings') && request.method === 'POST')
+        throw new Error('offline before Booking receives the create command');
+      return null;
+    };
+    await retired.page.locator('.primary-next').click();
+    await expect(
+      retired.page.getByRole('button', { name: 'التحقّق من الحجز السابق' }),
+    ).toBeVisible();
+    const stored = await retired.page.evaluate(() => Object.values(sessionStorage));
+    assert.equal(stored.length, 1);
+    assert.match(stored[0], /^[A-Za-z0-9_-]{16,128}$/);
+    offline.state.override = null;
+    await retired.page.reload();
+    await expect(retired.page.locator('.service-option').first()).toBeVisible();
+    await expect(retired.page.getByRole('button', { name: 'التحقّق من الحجز السابق' })).toHaveCount(
+      0,
+    );
+    assert.deepEqual(await retired.page.evaluate(() => Object.keys(sessionStorage)), []);
+    assert.ok(offline.state.abandonedBookingKeys.has(stored[0]));
+    assert.equal(offline.state.bookingKeys.size, 0);
+    await sevenSteps(retired.page, origin);
+    await retired.page.locator('.primary-next').click();
+    await expect(retired.page).toHaveURL(new RegExp(`#/order/${id(60)}$`));
+    assert.equal(offline.state.bookingKeys.size, 1);
+    const creates = offline.requests.filter(
+      (request) => request.path.endsWith('/bookings') && request.method === 'POST',
+    );
+    assert.equal(creates.length, 2);
+    assert.notEqual(creates[0].headers['idempotency-key'], creates[1].headers['idempotency-key']);
+    await retired.assertClean();
+    report.tests.push(
+      'Offline before create reaches owner → reload → server-fenced retirement → seven screens usable → one new persisted booking',
+    );
+    saveReport();
+  } finally {
+    await retired.context.close();
+  }
+
   const auth = await contextFor(harness(), { anonymous: true });
   try {
     await auth.page.goto(`${origin}/#/account`);

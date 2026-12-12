@@ -16,7 +16,7 @@ const complete = () => ({
   components: NATIVE_PACKAGES.map((name) => ({
     name,
     version: NATIVE_PACKAGE_VERSION,
-    purl: `pkg:deb/debian/${encodeURIComponent(name)}@${NATIVE_PACKAGE_VERSION}?arch=amd64&distro=debian-13.7`,
+    purl: `pkg:deb/debian/${encodeURIComponent(name)}@${NATIVE_PACKAGE_VERSION}?arch=amd64&distro=debian-13.8`,
   })),
 });
 test('native ABI inventory is required even when vulnerability findings are empty', () => {
@@ -40,7 +40,7 @@ test('native ABI inventory rejects duplicates and mismatched package versions', 
 test('native ABI package identity includes architecture and runtime distribution', () => {
   for (const change of [
     (p) => p.replace('amd64', 'arm64'),
-    (p) => p.replace('debian-13.7', 'debian-12'),
+    (p) => p.replace('debian-13.8', 'debian-12'),
     () => undefined,
   ]) {
     const wrong = complete();

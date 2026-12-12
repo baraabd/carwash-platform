@@ -1,4 +1,5 @@
 import { HttpClient, type ApiResult, type FetchLike, type RequestSpec } from '@carwash/api-clients';
+import { bookingV1 } from '@carwash/contracts';
 import {
   apiError,
   parseCoordinates,
@@ -130,6 +131,7 @@ interface Pending {
   readonly spec: RequestSpec<unknown>;
   readonly apply: (value: unknown) => void;
   readonly epoch: number;
+  outcomeUnknown: boolean;
 }
 function blankDraft(): ProductionBookingDraft {
   return {
@@ -217,6 +219,7 @@ export class ProductionBookingClient {
   private earliestSequence = 0;
   private detailSequence = 0;
   private paymentSequence = 0;
+  private recoverySequence = 0;
   private readonly now: () => number;
   private readonly options: Options;
   constructor(options: Options) {
@@ -915,13 +918,53 @@ export class ProductionBookingClient {
     const key = this.snapshot.unknownCreateKey;
     if (!key || !this.snapshot.principal || this.snapshot.busy) return null;
     const epoch = this.epoch;
+    const sequence = ++this.recoverySequence;
+    const current = () =>
+      epoch === this.epoch &&
+      sequence === this.recoverySequence &&
+      this.snapshot.unknownCreateKey === key;
     this.patch({ loading: true });
-    const result = await this.client.request({
-      method: 'GET',
-      path: `/customer/bookings/by-request/${encodeURIComponent(key)}`,
-      parse: (value) => this.own(parseProductionBooking(value)),
-    });
-    if (epoch !== this.epoch) return null;
+    const read = () =>
+      this.client.request({
+        method: 'GET',
+        path: `/customer/bookings/by-request/${encodeURIComponent(key)}`,
+        parse: (value) => this.own(parseProductionBooking(value)),
+      });
+    let result = await read();
+    if (!current()) return null;
+    // In this page the original command can still be replayed exactly. After a
+    // reload only the opaque key survives: ask Booking to serialize retirement
+    // with any racing capture/bind, never infer failure from a missing read.
+    if (
+      !result.ok &&
+      !this.pending &&
+      (result.status === 404 || result.error.code === 'IDEMPOTENCY_IN_PROGRESS')
+    ) {
+      const fenced = await this.client.request({
+        method: 'POST',
+        path: `/customer/bookings/by-request/${encodeURIComponent(key)}/abandon`,
+        body: {},
+        idempotencyKey: key,
+        parse: (value) => {
+          const receipt = bookingV1.parseAbandonBookingResultV1(value);
+          if (receipt.requestKey !== key) throw new Error('recovery key context');
+          return receipt;
+        },
+      });
+      if (!current()) return null;
+      if (fenced.ok && fenced.value.outcome === 'ABANDONED') {
+        this.pending = null;
+        this.clearCreate();
+        this.patch({ pending: null, loading: false, problem: null });
+        return null;
+      }
+      if (fenced.ok && fenced.value.outcome === 'BOUND') {
+        result = await read();
+        if (!current()) return null;
+        if (result.ok && result.value.bookingId !== fenced.value.bookingId)
+          result = failure('OUTCOME_UNKNOWN', 502);
+      }
+    }
     this.patch({ loading: false });
     if (result.ok) {
       this.pending = null;
@@ -1232,6 +1275,7 @@ export class ProductionBookingClient {
       spec: request as RequestSpec<unknown>,
       apply: apply as (value: unknown) => void,
       epoch: this.epoch,
+      outcomeUnknown: false,
     };
     return this.executePending() as Promise<ApiResult<T>>;
   }
@@ -1241,12 +1285,16 @@ export class ProductionBookingClient {
     this.patch({ busy: true, problem: null });
     const received = await this.client.request(pending.spec);
     const result =
-      !received.ok && received.status >= 500
+      !received.ok &&
+      (received.status >= 500 ||
+        received.error.code === 'IDEMPOTENCY_IN_PROGRESS' ||
+        (pending.operation === 'booking' && pending.outcomeUnknown))
         ? failure('OUTCOME_UNKNOWN', received.status)
         : received;
     if (pending.epoch !== this.epoch) return failure('AUTH_REQUIRED', 401);
     this.patch({ busy: false });
     if (!result.ok && result.error.code === 'OUTCOME_UNKNOWN') {
+      pending.outcomeUnknown = true;
       this.patch({ pending: pending.operation, problem: problemFor(result) });
       return result;
     }

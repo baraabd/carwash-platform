@@ -170,8 +170,19 @@ test('S08 recovery keys and hold writes stay in Booking; malformed opaque keys a
     gateway.routeMatch('GET', `/api/v1/customer/bookings/by-request/${key}`).upstream,
     `/internal/v1/booking/bookings/by-request/${key}`,
   );
+  const retirement = gateway.routeMatch(
+    'POST',
+    `/api/v1/customer/bookings/by-request/${key}/abandon`,
+  );
+  assert.equal(retirement.upstream, `/internal/v1/booking/bookings/by-request/${key}/abandon`);
+  assert.equal(retirement.route.permission, 'bookings.create:self');
+  assert.equal(retirement.route.idempotency, 'required');
   for (const bad of ['short', 'a'.repeat(129), 'valid_key_1234567%2fother', 'key.with.dots.123456'])
     assert.throws(() => gateway.routeMatch('GET', `/api/v1/customer/bookings/by-request/${bad}`));
+  for (const bad of ['short', 'a'.repeat(129), 'valid_key_1234567%2fother'])
+    assert.throws(() =>
+      gateway.routeMatch('POST', `/api/v1/customer/bookings/by-request/${bad}/abandon`),
+    );
   for (const method of ['POST', 'GET']) {
     const suffix = method === 'GET' ? `/${randomUUID()}` : '';
     const route = gateway.routeMatch(method, `/api/v1/customer/booking-holds${suffix}`);

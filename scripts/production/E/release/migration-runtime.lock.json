@@ -30,10 +30,10 @@
     },
     {
       "name": "libc6",
-      "version": "2.36-9+deb12u14",
+      "version": "2.36-9+deb12u15",
       "architecture": "amd64",
-      "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u14_amd64.deb",
-      "sha256": "ba4f88f73dbc3ae9055f3c20f4523bfdbaf1ad13ff95e258924f77d20b4fbedf"
+      "url": "https://security.debian.org/debian-security/pool/updates/main/g/glibc/libc6_2.36-9+deb12u15_amd64.deb",
+      "sha256": "292f3899f35d62b04d97a519d099ed474bcf8208b4c2a367a80ed577810c2064"
     },
     {
       "name": "libgcc-s1",

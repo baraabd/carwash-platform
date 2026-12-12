@@ -143,6 +143,52 @@ async function call(
 const key = () => `http-${randomUUID()}`;
 const customer = { kind: 'account' as const, subjectId: '' };
 
+test('create retirement authenticates, validates its key and returns a replayable terminal owner receipt', async () => {
+  const token = `retire-${randomUUID()}`;
+  const owner = { kind: 'account' as const, subjectId: randomUUID() };
+  doubles.sessions.set(token, {
+    subject: owner.subjectId,
+    principalKind: owner.kind,
+    permissions: ['bookings.create:self', 'bookings.read:self'],
+  });
+  const requestKey = key();
+  const route = `/bookings/by-request/${requestKey}/abandon`;
+  assert.equal((await call('POST', route, { key: requestKey, body: {} })).status, 401);
+  assert.equal((await call('POST', route, { token: OPS, key: requestKey, body: {} })).status, 403);
+  assert.equal((await call('POST', route, { token, body: {} })).status, 428);
+  assert.equal((await call('POST', route, { token, key: key(), body: {} })).status, 400);
+  assert.equal(
+    (await call('POST', route, { token, key: requestKey, body: { principal: ids.other } })).status,
+    400,
+  );
+  const retired = await call('POST', route, { token, key: requestKey, body: {} });
+  assert.equal(retired.status, 200, retired.text);
+  assert.deepEqual(retired.json, { requestKey, outcome: 'ABANDONED', bookingId: null });
+  assert.deepEqual(
+    (await call('POST', route, { token, key: requestKey, body: {} })).json,
+    retired.json,
+  );
+  const late = await call('POST', '/bookings', { token, key: requestKey, body: body(owner) });
+  assert.equal(late.status, 409, late.text);
+  assert.equal(late.json.error?.reason, 'BOOKING_REQUEST_ABANDONED');
+  assert.equal((await call('GET', `/bookings/by-request/${requestKey}`, { token })).status, 404);
+
+  const boundKey = key();
+  const bound = await call('POST', '/bookings', { token, key: boundKey, body: body(owner) });
+  assert.equal(bound.status, 201, bound.text);
+  const recovery = await call('POST', `/bookings/by-request/${boundKey}/abandon`, {
+    token,
+    key: boundKey,
+    body: {},
+  });
+  assert.equal(recovery.status, 200, recovery.text);
+  assert.deepEqual(recovery.json, {
+    requestKey: boundKey,
+    outcome: 'BOUND',
+    bookingId: bound.json.bookingId,
+  });
+});
+
 test('GET mine pages only the current principal and refuses caller-selected ownership', async () => {
   const token = `list-${randomUUID()}`;
   const owner = { kind: 'guest' as const, subjectId: randomUUID() };

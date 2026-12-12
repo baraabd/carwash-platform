@@ -4,15 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ROOT, inventory, readJson, trivyFindings, runtimeEnvironment } from './policy.mjs';
+import { inventory, readJson, trivyFindings, runtimeEnvironment } from './policy.mjs';
 import { checked, command, tool, toolLock, stage, git, sourceDirty } from './runtime.mjs';
 import { assessUnfilteredImageScan } from './image-security.mjs';
 import { assertNativeSbom, NATIVE_RUNTIME_PROBE } from './native-runtime.mjs';
-import {
-  assertHardenedRuntimeSbom,
-  assertLegacyConverterEvidence,
-  REMOVED_CONVERTER_CVES,
-} from './runtime-hardening.mjs';
+import { assertHardenedRuntimeSbom, assertLegacyConverterEvidence } from './runtime-hardening.mjs';
 import { pullImageWithMirrors } from '../lib/image-references.mjs';
 const id = process.argv[2];
 const target = inventory().targets.find((t) => t.id === id);
@@ -21,11 +17,6 @@ const run = randomUUID().slice(0, 8);
 const tag = `cw-f009-${id}:${run}`;
 const name = `cw-f009-${id}-${run}`;
 const temporary = mkdtempSync(path.join(tmpdir(), 'cw-f009-image-'));
-const vexPath = path.join(ROOT, 'security/vex/CVE-2026-97399.openvex.json');
-const removedConvertersVexPath = path.join(
-  ROOT,
-  'security/vex/removed-legacy-converters.openvex.json',
-);
 const docker = (...args) =>
   checked('docker', args, { timeoutMs: 1800000, capture: !['build', 'pull'].includes(args[0]) });
 const dockerResult = (args, options = {}) =>
@@ -96,7 +87,7 @@ try {
         assert.equal(
           architecture,
           'amd64',
-          'The reviewed CVE-2026-97399 VEX is valid only for linux/amd64 runtime images',
+          'The pinned native runtime and package proof require linux/amd64',
         );
         return architecture;
       });
@@ -252,10 +243,6 @@ try {
             'image',
             '--scanners',
             'vuln,secret',
-            '--vex',
-            vexPath,
-            '--vex',
-            removedConvertersVexPath,
             '--format',
             'json',
             '--output',
@@ -280,10 +267,7 @@ try {
           findings,
           secretCount: secrets,
           reviewedVex: {
-            vulnerabilities: ['CVE-2026-97399', ...REMOVED_CONVERTER_CVES],
-            package: 'libc6',
-            status: 'not_affected',
-            justification: 'vulnerable_code_not_present',
+            vulnerabilities: [],
             matchedUnfilteredFindings: reviewedFindingCount,
             removedConverterProof: info.legacyConverters,
           },

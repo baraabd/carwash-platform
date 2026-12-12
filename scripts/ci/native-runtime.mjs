@@ -19,7 +19,7 @@ export function assertNativeSbom(sbom) {
     );
     assert.equal(
       component.purl,
-      `pkg:deb/debian/${encodeURIComponent(name)}@${NATIVE_PACKAGE_VERSION}?arch=amd64&distro=debian-13.7`,
+      `pkg:deb/debian/${encodeURIComponent(name)}@${NATIVE_PACKAGE_VERSION}?arch=amd64&distro=debian-13.8`,
       `Wrong native package identity: ${name}`,
     );
     return { name, version: component.version, purl: component.purl };

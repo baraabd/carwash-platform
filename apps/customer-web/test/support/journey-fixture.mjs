@@ -178,6 +178,7 @@ function harness() {
     order: booking(),
     obligation: obligation(),
     bookingKeys: new Map(),
+    abandonedBookingKeys: new Set(),
   };
   const recovery = {
     read: (p) => storage.get(`${p.kind}:${p.subjectId}`) ?? null,
@@ -237,6 +238,8 @@ function harness() {
       return response({ ...hold, revision: 3, state: 'RELEASED' });
     }
     if (request.path === '/api/v1/customer/bookings' && request.method === 'POST') {
+      if (state.abandonedBookingKeys.has(request.headers['idempotency-key']))
+        return error(409, 'CONFLICT');
       state.order = {
         ...state.order,
         contact: structuredClone(request.body.contact),
@@ -256,6 +259,15 @@ function harness() {
     if (request.path === '/api/v1/customer/bookings')
       return response({ items: [state.order], nextCursor: null });
     if (request.path.startsWith('/api/v1/customer/bookings/by-request/')) {
+      if (request.method === 'POST' && request.path.endsWith('/abandon')) {
+        const requestKey = request.path.split('/').at(-2);
+        assert.deepEqual(request.body, {});
+        assert.equal(request.headers['idempotency-key'], requestKey);
+        const found = state.bookingKeys.get(requestKey);
+        if (found) return response({ requestKey, outcome: 'BOUND', bookingId: found.bookingId });
+        state.abandonedBookingKeys.add(requestKey);
+        return response({ requestKey, outcome: 'ABANDONED', bookingId: null });
+      }
       const found = state.bookingKeys.get(request.path.split('/').at(-1));
       return found ? response(found) : error(404, 'NOT_FOUND');
     }

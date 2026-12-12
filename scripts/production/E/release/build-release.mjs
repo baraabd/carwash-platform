@@ -28,6 +28,7 @@ import { inventory, ROOT } from '../../../ci/policy.mjs';
 import { command } from '../../../ci/runtime.mjs';
 import { officialImagePullCandidates } from '../../../lib/image-references.mjs';
 import { pullRehearsalImage } from './rehearsal-image.mjs';
+import { readRegistryField } from './registry-read.mjs';
 import { configDigest } from './configuration.mjs';
 import { assertExactSource, assertSameSource } from './source-provenance.mjs';
 import { MIGRATION_RUNTIME_LOCK_PATH, assertMigrationRuntimeLock } from './migration-runtime.mjs';
@@ -139,30 +140,13 @@ async function resolveMigrationNodeBase(lock) {
   throw new Error(`Cannot resolve locked migration donor:\n${failures.join('\n')}`);
 }
 
-function unwrapPlatform(value) {
-  if (value && typeof value === 'object' && PLATFORM in value) return value[PLATFORM];
-  return value;
-}
-
-async function inspect(reference, field) {
-  const output = await docker([
-    'buildx',
-    'imagetools',
-    'inspect',
-    reference,
-    '--format',
-    `{{json .${field}}}`,
-  ]);
-  return unwrapPlatform(JSON.parse(output));
-}
-
 function sha256(text) {
   return `sha256:${createHash('sha256').update(text).digest('hex')}`;
 }
 
 /** Attestation evidence pulled back FROM THE REGISTRY, not from the local build. */
-export async function registryAttestations(reference) {
-  const index = await inspect(reference, 'Manifest');
+export async function registryAttestations(reference, options) {
+  const index = await readRegistryField(reference, 'Manifest', options);
   const manifests = index?.manifests ?? [];
   const attestationManifests = manifests.filter(
     (m) => m.annotations?.['vnd.docker.reference.type'] === 'attestation-manifest',
@@ -170,9 +154,9 @@ export async function registryAttestations(reference) {
   const platforms = manifests
     .filter((m) => m.platform && m.platform.os !== 'unknown')
     .map((m) => `${m.platform.os}/${m.platform.architecture}`);
-  const sbom = await inspect(reference, 'SBOM');
-  const provenance = await inspect(reference, 'Provenance');
-  const image = await inspect(reference, 'Image');
+  const sbom = await readRegistryField(reference, 'SBOM', options);
+  const provenance = await readRegistryField(reference, 'Provenance', options);
+  const image = await readRegistryField(reference, 'Image', options);
   return {
     indexDigest: index?.digest ?? null,
     platforms,

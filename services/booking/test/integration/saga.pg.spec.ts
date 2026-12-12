@@ -28,6 +28,63 @@ after(async () => {
   await Promise.all(opened.map((h) => h.prisma.client.$disconnect()));
 });
 
+test('retirement during snapshot capture fences the late create before any external write', async () => {
+  const o = owners();
+  const h = open(o);
+  const who = customer();
+  const requestKey = key();
+  const body = bookingBody(o, who.principal);
+  let markEntered!: () => void;
+  let finishCapture!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    finishCapture = resolve;
+  });
+  const original = o.snapshots.vehicles.resolve.bind(o.snapshots.vehicles);
+  o.snapshots.vehicles.resolve = async (...args) => {
+    markEntered();
+    await resume;
+    return original(...args);
+  };
+  const pending = h.service.create(who.meta(), requestKey, body);
+  await entered;
+  const retired = await h.service.abandonCreate(who.meta(), requestKey, requestKey, {});
+  assert.deepEqual(retired, { requestKey, outcome: 'ABANDONED', bookingId: null });
+  finishCapture();
+  assert.equal(await errorCode(pending), 'IDEMPOTENCY_IN_PROGRESS');
+  assert.equal(
+    await errorCode(h.service.create(who.meta(), requestKey, body)),
+    'BOOKING_REQUEST_ABANDONED',
+  );
+  assert.equal(await errorCode(h.service.byRequest(who.meta(), requestKey)), 'BOOKING_NOT_FOUND');
+  assert.equal(o.billing.createCalls, 0);
+  assert.equal(o.scheduling.commitCalls, 0);
+  assert.equal(
+    await count(
+      h,
+      `SELECT count(*)::bigint AS n FROM app.booking WHERE principal_subject = $1::uuid`,
+      who.principal.subjectId,
+    ),
+    0,
+  );
+  assert.equal((await h.store.findRequest(who.principal, requestKey))?.state, 'ABANDONED');
+});
+
+test('retiring a bound create reports its persisted booking without cancelling or repeating effects', async () => {
+  const o = owners();
+  const h = open(o);
+  const who = customer();
+  const requestKey = key();
+  const created = await h.service.create(who.meta(), requestKey, bookingBody(o, who.principal));
+  const calls = { bill: o.billing.createCalls, slot: o.scheduling.commitCalls };
+  const retired = await h.service.abandonCreate(who.meta(), requestKey, requestKey, {});
+  assert.deepEqual(retired, { requestKey, outcome: 'BOUND', bookingId: created.view.booking.id });
+  assert.equal((await h.service.byRequest(who.meta(), requestKey)).booking.status, 'CONFIRMED');
+  assert.deepEqual({ bill: o.billing.createCalls, slot: o.scheduling.commitCalls }, calls);
+});
+
 const fulfilled = <T>(r: PromiseSettledResult<T>): r is PromiseFulfilledResult<T> =>
   r.status === 'fulfilled';
 const failed = <T>(r: PromiseSettledResult<T>): r is PromiseRejectedResult =>

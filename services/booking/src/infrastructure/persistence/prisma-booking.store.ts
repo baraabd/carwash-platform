@@ -18,6 +18,7 @@ import type {
   BookingStore,
   InsertBookingResult,
   RequestClaim,
+  RequestAbandonment,
   RequestKey,
   SagaLease,
 } from '../../ports';
@@ -155,7 +156,12 @@ export class PrismaBookingStore implements BookingStore {
     const row = rows[0];
     return row
       ? {
-          state: row.state === 'BOUND' ? ('BOUND' as const) : ('CLAIMED' as const),
+          state:
+            row.state === 'BOUND'
+              ? ('BOUND' as const)
+              : row.state === 'ABANDONED'
+                ? ('ABANDONED' as const)
+                : ('CLAIMED' as const),
           bookingId: row.booking_id,
         }
       : null;
@@ -232,6 +238,7 @@ export class PrismaBookingStore implements BookingStore {
           key.key,
         );
         if (!existing) return null; // abandoned concurrently: try again
+        if (existing.state === 'ABANDONED') return { kind: 'ABANDONED' };
         if (existing.fingerprint !== key.fingerprint) return { kind: 'CONFLICT' };
         if (existing.state === 'BOUND') return { kind: 'BOUND', bookingId: existing.booking_id };
         if (existing.lease_until.getTime() > now.getTime()) return { kind: 'IN_PROGRESS' };
@@ -265,6 +272,62 @@ export class PrismaBookingStore implements BookingStore {
       key.key,
       fence,
     );
+  }
+
+  async fenceCreateRequest(
+    owner: PrincipalRef,
+    key: string,
+    candidateBookingId: string,
+    now: Date,
+    correlationId: string,
+  ): Promise<RequestAbandonment> {
+    // The unique key arbitrates an absent-request race with claimRequest.
+    // Existing claims/bindings are then locked by the same row as insertBooking.
+    for (let round = 0; round < 3; round += 1) {
+      const result = await this.run(async (tx): Promise<RequestAbandonment | null> => {
+        const inserted = await tx.$queryRawUnsafe<{ booking_id: string }[]>(
+          `INSERT INTO app.booking_request
+             (principal_kind, principal_subject, idempotency_key, fingerprint, booking_id,
+              state, fence, lease_until, created_at, updated_at, abandoned_at, abandoned_correlation_id)
+           VALUES ($1, $2::uuid, $3, $4, $5::uuid, 'ABANDONED', 1, $6, $6, $6, $6, $7::uuid)
+           ON CONFLICT DO NOTHING RETURNING booking_id::text`,
+          owner.kind,
+          owner.subjectId,
+          key,
+          '0'.repeat(64),
+          candidateBookingId,
+          now,
+          correlationId,
+        );
+        if (inserted.length > 0) return { kind: 'ABANDONED' };
+        const [existing] = await tx.$queryRawUnsafe<{ state: string; booking_id: string }[]>(
+          `SELECT state, booking_id::text FROM app.booking_request
+             WHERE principal_kind = $1 AND principal_subject = $2::uuid AND idempotency_key = $3
+             FOR UPDATE`,
+          owner.kind,
+          owner.subjectId,
+          key,
+        );
+        // A definitive capture failure may have removed the claim while we waited.
+        if (!existing) return null;
+        if (existing.state === 'BOUND') return { kind: 'BOUND', bookingId: existing.booking_id };
+        if (existing.state === 'ABANDONED') return { kind: 'ABANDONED' };
+        await tx.$executeRawUnsafe(
+          `UPDATE app.booking_request
+             SET state = 'ABANDONED', fence = fence + 1, lease_until = $4,
+                 updated_at = $4, abandoned_at = $4, abandoned_correlation_id = $5::uuid
+             WHERE principal_kind = $1 AND principal_subject = $2::uuid AND idempotency_key = $3`,
+          owner.kind,
+          owner.subjectId,
+          key,
+          now,
+          correlationId,
+        );
+        return { kind: 'ABANDONED' };
+      });
+      if (result) return result;
+    }
+    throw new ConcurrencyViolation('BOOKING_REQUEST');
   }
 
   async insertBooking(

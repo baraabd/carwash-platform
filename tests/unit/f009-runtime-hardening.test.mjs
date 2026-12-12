@@ -38,13 +38,13 @@ const proof = () => ({
 const finding = (id) => ({
   VulnerabilityID: id,
   PkgName: 'libc6',
-  InstalledVersion: '2.41-12+deb13u4',
+  InstalledVersion: '2.41-12+deb13u6',
   Severity: 'UNKNOWN',
   PkgIdentifier: { PURL: GLIBC_PURL },
 });
 const scan = (findings = REMOVED_CONVERTER_CVES.map(finding)) => ({
   SchemaVersion: 2,
-  Metadata: { ImageID: imageId, OS: { Family: 'debian', Name: '13.7' } },
+  Metadata: { ImageID: imageId, OS: { Family: 'debian', Name: '13.8' } },
   Results: [{ Vulnerabilities: findings }],
 });
 
@@ -121,7 +121,7 @@ test('complete hardening proof is bound to the immutable image and original pack
     { runtimeImage: HARDENED_NATIVE_IMAGE },
     { schemaVersion: 2 },
     { architecture: 'arm64' },
-    { packagePurl: GLIBC_PURL.replace('deb13u4', 'deb13u5') },
+    { packagePurl: GLIBC_PURL.replace('deb13u6', 'deb13u5') },
     { packageRecordSha256: '0'.repeat(64) },
     { packageChecksumsSha256: '0'.repeat(64) },
     { absentPaths: REMOVED_CONVERTER_PATHS.slice(1) },
@@ -142,10 +142,10 @@ test('unmodified upstream glibc findings remain blocking without final filesyste
   assert.equal(result.reviewedFindingCount, 0);
 });
 
-test('only exact removed-code findings can be reviewed after complete matching proof', () => {
+test('hardening proof cannot reuse historical VEX for the refreshed vendor package', () => {
   const result = assessUnfilteredImageScan(scan(), 'amd64', proof());
-  assert.deepEqual(result.unreviewedBlocking, []);
-  assert.equal(result.reviewedFindingCount, 3);
+  assert.deepEqual(result.unreviewedBlocking, result.findings);
+  assert.equal(result.reviewedFindingCount, 0);
   assert.equal(result.findings.length, 3, 'Unfiltered findings must remain in the evidence');
   assert.ok(result.findings.every((item) => item.blocking));
 });
@@ -173,12 +173,9 @@ test('package, version, distribution, architecture and unknown CVEs still block'
     assert.equal(result.unreviewedBlocking.length, 1);
   }
   for (const architecture of ['arm64', undefined])
-    assert.equal(
-      assessUnfilteredImageScan(scan(), architecture, proof()).unreviewedBlocking.length,
-      3,
-    );
+    assert.throws(() => assessUnfilteredImageScan(scan(), architecture, proof()));
   for (const os of [
-    { Family: 'ubuntu', Name: '13.7' },
+    { Family: 'ubuntu', Name: '13.8' },
     { Family: 'debian', Name: '14' },
   ]) {
     const value = scan();
@@ -191,7 +188,7 @@ test('runtime SBOM retains original libc identity and the patched CA certificate
   const sbom = () => ({
     bomFormat: 'CycloneDX',
     components: [
-      { name: 'libc6', version: '2.41-12+deb13u4', purl: GLIBC_PURL },
+      { name: 'libc6', version: '2.41-12+deb13u6', purl: GLIBC_PURL },
       { name: 'ca-certificates', version: '20250419+deb13u1' },
     ],
   });
@@ -215,7 +212,7 @@ test('runtime SBOM retains original libc identity and the patched CA certificate
   }
 });
 
-test('new VEX statements name only the exact package and three removed legacy converter vulnerabilities', () => {
+test('historical VEX records retain their original scope and cannot claim the new package', () => {
   const vex = JSON.parse(
     readFileSync(path.join(ROOT, 'security/vex/removed-legacy-converters.openvex.json'), 'utf8'),
   );
@@ -224,7 +221,10 @@ test('new VEX statements name only the exact package and three removed legacy co
     [...REMOVED_CONVERTER_CVES],
   );
   for (const statement of vex.statements) {
-    assert.deepEqual(statement.products, [{ '@id': GLIBC_PURL }]);
+    assert.deepEqual(statement.products, [
+      { '@id': 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7' },
+    ]);
+    assert.notEqual(statement.products[0]['@id'], GLIBC_PURL);
     assert.equal(statement.justification, 'vulnerable_code_not_present');
     assert.match(statement.impact_statement, /mandatory absence checks/);
     assert.match(statement.impact_statement, /does not apply to the upstream distroless image/);

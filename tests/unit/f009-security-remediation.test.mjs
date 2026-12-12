@@ -55,15 +55,14 @@ test('F009 VEX is single-CVE, package-and-architecture scoped and justified', ()
   assert.match(statement.impact_statement, /amd64/);
 });
 
-test('F009 keeps UNKNOWN blocking and verifies amd64 before applying the reviewed VEX', () => {
+test('F009 keeps UNKNOWN blocking and retires historical runtime VEX after the vendor refresh', () => {
   assert.match(policy, /\['HIGH', 'CRITICAL', 'UNKNOWN'\]\.includes\(v\.Severity\)/);
   assert.doesNotMatch(imageRunner, /ignore-unfixed|\.trivyignore/);
   const architectureGuard = imageRunner.indexOf(
     "assert.equal(\n          architecture,\n          'amd64'",
   );
-  const vexUse = imageRunner.indexOf("'--vex'");
   assert.ok(architectureGuard >= 0, 'Missing amd64 applicability guard');
-  assert.ok(vexUse > architectureGuard, 'VEX must not be applied before architecture verification');
+  assert.doesNotMatch(imageRunner, /'--vex'/);
   assert.match(
     imageRunner,
     /Unreviewed HIGH\/CRITICAL\/UNKNOWN vulnerability must remain blocking/,

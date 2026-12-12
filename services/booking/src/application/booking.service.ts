@@ -33,6 +33,7 @@ import { bookingCursor, bookingListQuery } from './booking-list';
 import { fingerprint } from './canonical-json';
 import { idempotencyKey, parseCreateBooking, type CreateBookingCommand } from './commands';
 import type { BookingProcessManager, DriveResult } from './process-manager';
+import { bookingV1 } from '@carwash/contracts';
 
 export interface BookingServiceDeps {
   readonly store: BookingStore;
@@ -77,10 +78,42 @@ export class BookingService {
   async byRequest(meta: RequestMeta, rawKey: unknown): Promise<BookingView> {
     const owner = requirePrincipal(meta.actor, READ_PERMISSION);
     const found = await this.deps.store.findRequest(owner, idempotencyKey(rawKey));
-    if (!found) throw new BookingError('BOOKING_NOT_FOUND', 'Booking request not found.');
+    if (!found || found.state === 'ABANDONED')
+      throw new BookingError('BOOKING_NOT_FOUND', 'Booking request not found.');
     if (found.state !== 'BOUND')
       throw new BookingError('IDEMPOTENCY_IN_PROGRESS', 'The booking request is still pending.');
     return this.get(meta, found.bookingId);
+  }
+
+  async abandonCreate(
+    meta: RequestMeta,
+    rawKey: unknown,
+    rawCommandKey: unknown,
+    body: unknown,
+  ): Promise<bookingV1.AbandonBookingResultV1> {
+    const owner = requirePrincipal(meta.actor, CREATE_PERMISSION);
+    if (meta.credential === null)
+      throw new BookingError('FORBIDDEN', 'The operation is not allowed.');
+    const requestKey = idempotencyKey(rawKey);
+    if (rawCommandKey === undefined || rawCommandKey === null || rawCommandKey === '')
+      throw new BookingError('IDEMPOTENCY_KEY_REQUIRED', 'An Idempotency-Key header is required.');
+    if (idempotencyKey(rawCommandKey) !== requestKey)
+      throw new BookingError('INVALID_INPUT', 'The recovery key must match the request key.');
+    try {
+      bookingV1.parseAbandonBookingRequestV1(body);
+    } catch {
+      throw new BookingError('INVALID_INPUT', 'An empty recovery command is required.');
+    }
+    const result = await this.deps.store.fenceCreateRequest(
+      owner,
+      requestKey,
+      this.deps.ids.next(),
+      this.deps.clock.now(),
+      meta.correlationId,
+    );
+    return result.kind === 'BOUND'
+      ? { requestKey, outcome: 'BOUND', bookingId: result.bookingId }
+      : { requestKey, outcome: 'ABANDONED', bookingId: null };
   }
 
   async create(meta: RequestMeta, rawKey: unknown, body: unknown): Promise<CreateResult> {
@@ -106,6 +139,8 @@ export class BookingService {
       now,
       this.deps.claimLeaseMs,
     );
+    if (claim.kind === 'ABANDONED')
+      throw new BookingError('BOOKING_REQUEST_ABANDONED', 'The create request was retired.');
     if (claim.kind === 'CONFLICT') {
       throw new BookingError(
         'IDEMPOTENCY_CONFLICT',

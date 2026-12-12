@@ -1,8 +1,8 @@
 # P07-E1 immutable release artifacts.
 #
-# Pull requests rehearse the full build/push/verify/pull-by-digest path against a
-# loopback registry with no registry credential. Only a push to main (or a manual
-# dispatch on main) publishes to GHCR with Sigstore-signed provenance.
+# Normal PR, push and manual runs rehearse the complete artifact path against a
+# disposable loopback registry. GHCR publication requires an explicit manual
+# request on main AND the repository's exact lowercase opt-in. No hosting deploy.
 name: P07 release artifacts
 on:
   pull_request:
@@ -10,15 +10,44 @@ on:
   push:
     branches: [main, develop]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GHCR only after release approval and repository opt-in
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
   group: p07-release-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  # A newer pull-request push supersedes a rehearsal; a main publication always finishes.
+  # A newer pull-request push supersedes a rehearsal; a manual publication finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  policy:
+    name: Select artifact verification path
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.policy.outputs.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Select rehearsal unless publication is explicitly enabled
+        id: policy
+        env:
+          DISPATCH_PUBLISH: ${{ github.event.inputs.publish }}
+          RELEASE_PUBLISH_ENABLED: ${{ vars.CW_RELEASE_PUBLISH_ENABLED }}
+        run: node scripts/production/E/governance/release-workflow-gate.mjs --select
   rehearse:
-    if: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+    needs: policy
+    if: ${{ needs.policy.outputs.mode == 'rehearsal' }}
     uses: ./.github/workflows/p07-release-build.yml
     with:
       publish: false
@@ -27,7 +56,8 @@ jobs:
       contents: read
       packages: read
   publish:
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: policy
+    if: ${{ needs.policy.outputs.mode == 'publication' }}
     uses: ./.github/workflows/p07-release-build.yml
     with:
       publish: true
@@ -39,7 +69,7 @@ jobs:
   gate:
     name: Release artifacts verified
     if: always()
-    needs: [rehearse, publish]
+    needs: [policy, rehearse, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -54,6 +84,9 @@ jobs:
           node-version-file: .nvmrc
       - name: Require the selected artifact verification path
         env:
+          DISPATCH_PUBLISH: ${{ github.event.inputs.publish }}
+          RELEASE_PUBLISH_ENABLED: ${{ vars.CW_RELEASE_PUBLISH_ENABLED }}
+          SELECTION_RESULT: ${{ needs.policy.result }}
           REHEARSAL_RESULT: ${{ needs.rehearse.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
         run: node scripts/production/E/governance/release-workflow-gate.mjs

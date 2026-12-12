@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 
 // Resolved from the official distroless registry and checked against its layer
-// digests. This refresh includes Debian's ca-certificates 20250419+deb13u1.
+// digests. This refresh includes Debian's glibc 2.41-12+deb13u6 security fixes.
 export const HARDENED_RUNTIME_IMAGE =
-  'gcr.io/distroless/base-nossl-debian13@sha256:89815d620ac01d8de13cdaf04d19ed874447ca2296d4985b14b818f6e5e47854';
+  'gcr.io/distroless/base-nossl-debian13@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b';
 export const HARDENED_NATIVE_IMAGE =
-  'gcr.io/distroless/cc-debian13@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2';
-export const GLIBC_PURL = 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7';
+  'gcr.io/distroless/cc-debian13@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd';
+export const GLIBC_PURL = 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u6?arch=amd64&distro=debian-13.8';
 export const GLIBC_METADATA_SHA256 = Object.freeze({
-  record: '77d08ed11ba8db4ea027adfdaf1b84a64a3d233d065fd839ce0ec7b0f4d99bc1',
-  md5sums: '8a91f27df9121bec724110bf9e5c25268514bc6df2d95c058e469ca97522f287',
+  record: '12ad383e38f980d391f11cd37cb9842b193ec6e2629f6c3741b395e926f5d44f',
+  md5sums: 'c080b0ba5a0a10da8c03f3be2173cfecb27c9882a2cb7cca82083c8e3df55db9',
 });
 export const REMOVED_CONVERTERS = Object.freeze([
   'UHC.so',
@@ -71,7 +71,7 @@ export const LEGACY_CONVERTER_RUNTIME_PROBE = String.raw`
   };
 `;
 
-/** A missing proof, another image, or a changed package cannot activate VEX. */
+/** A missing proof, another image, or a changed package fails the runtime gate. */
 export function assertLegacyConverterEvidence(evidence, imageId) {
   assert.match(imageId ?? '', /^sha256:[a-f0-9]{64}$/);
   assert.equal(evidence?.imageId, imageId, 'Hardening proof must name the scanned image');
@@ -91,7 +91,7 @@ export function assertHardenedRuntimeSbom(sbom) {
   assert.ok(Array.isArray(sbom.components));
   const libc = sbom.components.filter((component) => component.name === 'libc6');
   assert.equal(libc.length, 1, 'Original libc6 inventory must remain visible');
-  assert.equal(libc[0].version, '2.41-12+deb13u4');
+  assert.equal(libc[0].version, '2.41-12+deb13u6');
   assert.equal(libc[0].purl, GLIBC_PURL);
   const certificates = sbom.components.filter((component) => component.name === 'ca-certificates');
   assert.equal(certificates.length, 1, 'Missing CA certificate package inventory');

@@ -476,10 +476,13 @@ test('release workflows: SHA-pinned actions, no floating tags, rehearsal has no 
   const rehearse = /rehearse:\n([\s\S]*?)\n {2}publish:/.exec(caller)[1];
   assert.doesNotMatch(rehearse, /:\s*write/);
   assert.match(rehearse, /publish: false/);
-  const publish = caller.slice(caller.indexOf('  publish:'));
-  assert.match(publish, /github\.ref == 'refs\/heads\/main'/);
+  const publish = caller.split('\n  publish:')[1].split('\n  gate:')[0];
+  assert.match(publish, /needs: policy/);
+  assert.match(publish, /needs\.policy\.outputs\.mode == 'publication'/);
+  assert.match(publish, /publish: true/);
   const build = read('.github/workflows/p07-release-build.yml');
   assert.doesNotMatch(build.split('\njobs:')[0], /^permissions:/m);
+  assert.match(build, /release-workflow-gate\.mjs --authorize-build/);
   assert.match(build, /--provenance=mode=max|verify-release\.mjs --part/);
 });
 

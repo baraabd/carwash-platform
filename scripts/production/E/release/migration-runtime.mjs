@@ -258,6 +258,9 @@ export function assertMigrationRuntimeProof(proof, imageId) {
     MIGRATION_RUNTIME_LOCK_SHA256,
   );
   assert.deepEqual(proof.absentPaths, [...MIGRATION_REMOVED_CONVERTER_PATHS]);
+  const inventoried = new Set(proof.receipt.files.map((file) => file.path));
+  for (const file of proof.absentPaths)
+    assert.ok(!inventoried.has(file), 'Absent converter is still inventoried: ' + file);
   for (const key of [
     'schemaEngine',
     'crypto',
