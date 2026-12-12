@@ -4,7 +4,10 @@ import test from 'node:test';
 import {
   assessMigrationSbom,
   readMigrationVendorChecksum,
+  verifyMigrationVendorChecksum,
+  MIGRATION_ENGINE_CHECKSUM_URL,
 } from '../../../scripts/production/E/release/scan-migration-image.mjs';
+import { MIGRATION_RUNTIME_LOCK } from '../../../scripts/production/E/release/migration-runtime.mjs';
 import { nativeSbom } from '../../unit/f009-native-fixtures.mjs';
 
 function completeSbom() {
@@ -103,7 +106,7 @@ test('unavailable, malformed or oversized checksum responses cannot claim verifi
   }
 });
 
-test('actual immutable image SBOM and any available vendor checksum are enforced before acceptance', () => {
+test('actual immutable image SBOM and mandatory vendor checksum are enforced before acceptance', () => {
   const source = readFileSync(
     new URL('../../../scripts/production/E/release/scan-migration-image.mjs', import.meta.url),
     'utf8',
@@ -113,7 +116,7 @@ test('actual immutable image SBOM and any available vendor checksum are enforced
   assert.match(source, /assert\.equal\(sbomScan\.code, 0/);
   assert.match(
     source,
-    /migrationProof\.receipt\.schemaEngine\.sha256,\s*evidence\.vendorEngineChecksum\.sha256/,
+    /verifyMigrationVendorChecksum\(\s*evidence\.vendorEngineChecksum,\s*migrationProof\.receipt\.schemaEngine\.sha256/,
   );
   assert.ok(
     source.indexOf('const sbom = assessMigrationSbom') < source.indexOf('evidence.accepted = true'),
@@ -127,4 +130,24 @@ test('actual immutable image SBOM and any available vendor checksum are enforced
       source.indexOf('evidence.accepted = true'),
   );
   assert.doesNotMatch(source, /ignore-unfixed|trivyignore|'--vex'/);
+});
+
+test('engine acceptance requires the committed checksum, official source and actual bytes to agree', () => {
+  const checksum = MIGRATION_RUNTIME_LOCK.prisma.engineSha256;
+  const evidence = {
+    url: MIGRATION_ENGINE_CHECKSUM_URL,
+    status: 'available',
+    sha256: checksum,
+    verified: false,
+  };
+  assert.equal(verifyMigrationVendorChecksum(evidence, checksum).verified, true);
+  for (const change of [
+    { status: 'unavailable' },
+    { sha256: 'a'.repeat(64) },
+    { url: 'https://example.test/schema-engine.sha256' },
+    { sha256: undefined },
+  ])
+    assert.throws(() => verifyMigrationVendorChecksum({ ...evidence, ...change }, checksum));
+  assert.throws(() => verifyMigrationVendorChecksum(evidence, 'b'.repeat(64)));
+  assert.equal(evidence.verified, false, 'Verification must not mutate unverified source evidence');
 });

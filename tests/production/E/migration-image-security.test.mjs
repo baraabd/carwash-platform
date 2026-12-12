@@ -48,7 +48,7 @@ function receipt() {
       versionOutput: `schema-engine-cli ${MIGRATION_RUNTIME_LOCK.prisma.engineRevision}`,
       binary:
         '/migrate/node_modules/.pnpm/@prisma+engines@7.10.0/node_modules/@prisma/engines/schema-engine-linux-musl-openssl-3.0.x',
-      sha256: 'b'.repeat(64),
+      sha256: MIGRATION_RUNTIME_LOCK.prisma.engineSha256,
       libraries,
     },
   };
@@ -150,6 +150,12 @@ test('migration lock refuses mutable donors, other architectures, glibc targets 
     (v) => {
       v.prisma.engineRevision = 'c'.repeat(40);
     },
+    (v) => {
+      delete v.prisma.engineSha256;
+    },
+    (v) => {
+      v.prisma.engineSha256 = 'unverified';
+    },
   ]) {
     const changed = structuredClone(MIGRATION_RUNTIME_LOCK);
     mutate(changed);
@@ -204,6 +210,9 @@ test('receipts reject rewritten APK inventory and native engine provenance drift
     },
     (v) => {
       v.schemaEngine.sha256 = 'unverified';
+    },
+    (v) => {
+      v.schemaEngine.sha256 = 'c'.repeat(64);
     },
     (v) => {
       v.schemaEngine.libraries[0].path = '/host/ld-musl-x86_64.so.1';

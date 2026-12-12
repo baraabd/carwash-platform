@@ -11,6 +11,7 @@
   "prisma": {
     "version": "7.10.0",
     "engineTarget": "linux-musl-openssl-3.0.x",
-    "engineRevision": "0edf323efd1d98336f3f0a68684b56f689b900d3"
+    "engineRevision": "0edf323efd1d98336f3f0a68684b56f689b900d3",
+    "engineSha256": "9a930656cac0928da66597d1b249e45a2e18cf5a3e20641baaaa4158358644d0"
   }
 }

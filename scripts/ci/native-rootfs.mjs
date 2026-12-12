@@ -154,6 +154,11 @@ export function assertNativeLock(lock) {
       `Native symlink has no inventoried target: ${link.path}`,
     );
   }
+  assert.equal(
+    lock.symlinks.find((link) => link.path === '/etc/mtab')?.target,
+    '../proc/mounts',
+    'Mount-table source link differs from the original donor',
+  );
   for (const pkg of lock.packages) {
     assert.equal(pkg.architecture, 'x86_64');
     assert.match(pkg.version, /^[0-9][A-Za-z0-9_.+~-]*-r[0-9]+$/);
@@ -249,7 +254,15 @@ export function expectedNativeReceipt(lock, lockSha256, profile) {
     apkDatabase: { path: databaseFile.path, sha256: databaseFile.sha256 },
     omittedPackageFiles: selection.omittedPackageFiles,
     files: [...selection.files, databaseFile].sort((a, b) => a.path.localeCompare(b.path, 'en')),
-    symlinks: selection.symlinks,
+    // Docker's init layer always recreates this one link as /proc/mounts:
+    // https://github.com/moby/moby/blob/master/daemon/initlayer/setup_unix.go
+    // Keep the verified donor spelling as explicit source provenance. Every
+    // final link still has one exact required target; there are no exceptions.
+    symlinks: selection.symlinks.map((link) =>
+      link.path === '/etc/mtab'
+        ? { ...link, sourceTarget: link.target, target: '/proc/mounts' }
+        : { ...link },
+    ),
   };
 }
 
@@ -271,16 +284,25 @@ function inside(root, file) {
 
 function regularNativeFile(root, file) {
   const actual = inside(root, file.path);
-  const stat = fs.lstatSync(actual);
-  assert.ok(stat.isFile(), `Native file is not regular: ${file.path}`);
-  assert.equal(
-    fs.realpathSync(actual),
-    actual,
-    `Native file escaped through a symlink: ${file.path}`,
-  );
-  assert.equal(stat.size, file.size, `Native file size: ${file.path}`);
-  assert.equal(stat.mode & 0o7777, file.mode, `Native file mode: ${file.path}`);
-  assert.equal(sha256(fs.readFileSync(actual)), file.sha256, `Native file hash: ${file.path}`);
+  const descriptor = fs.openSync(actual, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(descriptor);
+    assert.ok(stat.isFile(), `Native file is not regular: ${file.path}`);
+    assert.equal(
+      fs.realpathSync(actual),
+      actual,
+      `Native file escaped through a symlink: ${file.path}`,
+    );
+    assert.equal(stat.size, file.size, `Native file size: ${file.path}`);
+    assert.equal(stat.mode & 0o7777, file.mode, `Native file mode: ${file.path}`);
+    assert.equal(
+      sha256(fs.readFileSync(descriptor)),
+      file.sha256,
+      `Native file hash: ${file.path}`,
+    );
+  } finally {
+    fs.closeSync(descriptor);
+  }
 }
 
 /** Hash every retained file as the final nonroot user; there are no hash exemptions. */
@@ -383,7 +405,7 @@ export function assembleNativeRootfs({ sourceRoot = '/', outputRoot, profile, lo
     fs.copyFileSync(inside(sourceRoot, file.path), destination, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(destination, file.mode);
   }
-  for (const link of selection.symlinks) {
+  for (const link of receipt.symlinks) {
     const destination = inside(outputRoot, link.path);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.symlinkSync(link.target, destination);

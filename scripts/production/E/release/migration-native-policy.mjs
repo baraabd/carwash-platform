@@ -24,7 +24,9 @@ export function assertMigrationRuntimeLock(lock, nativeLock) {
     version: '7.10.0',
     engineTarget: 'linux-musl-openssl-3.0.x',
     engineRevision: '0edf323efd1d98336f3f0a68684b56f689b900d3',
+    engineSha256: lock.prisma.engineSha256,
   });
+  assert.match(lock.prisma.engineSha256, /^[a-f0-9]{64}$/, 'Missing pinned schema engine checksum');
   assert.deepEqual(lock.distribution, nativeLock.distribution);
   assert.equal(lock.nodeVersion, nativeLock.node.version);
   return lock;
@@ -125,7 +127,11 @@ export function assertMigrationRuntimeReceipt(receipt, lock, lockSha256, nativeR
     /^\/migrate\/node_modules\/.+\/schema-engine-linux-musl-openssl-3\.0\.x$/,
   );
   assert.equal(path.posix.normalize(engine.binary), engine.binary);
-  assert.match(engine.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(
+    engine.sha256,
+    lock.prisma.engineSha256,
+    'Schema engine differs from committed checksum',
+  );
   const files = new Map(nativeReceipt.files.map((file) => [file.path, file.sha256]));
   assert.ok(Array.isArray(engine.libraries) && engine.libraries.length > 0);
   const names = new Set();

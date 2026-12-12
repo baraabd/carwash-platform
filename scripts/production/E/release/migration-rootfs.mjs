@@ -58,6 +58,11 @@ export function assembleMigrationRuntime({ root, deploy, lockPath, nodeImage }) 
   );
   assert.ok(engine.startsWith(deploy + '/node_modules/'), 'Engine escaped owner dependency tree');
   const engineBytes = readFileSync(engine);
+  assert.equal(
+    hash(engineBytes),
+    lock.prisma.engineSha256,
+    'Installed schema engine differs from committed checksum',
+  );
   assertSchemaEngineElf(engineBytes, nativeLock.nativeLoader);
   const loader = path.join(root, nativeLock.nativeLoader);
   const libraryPath = path.join(root, 'lib') + ':' + path.join(root, 'usr/lib');

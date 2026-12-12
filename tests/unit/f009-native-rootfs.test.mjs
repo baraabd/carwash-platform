@@ -112,6 +112,90 @@ test('BuildKit-managed network files may differ but cannot be copied or extend o
   assert.throws(() => assertNativeLock(forged));
 });
 
+test("mount-table derivation records the original donor target and assembles Docker's exact target", (t) => {
+  const f = fixture(t);
+  const source = f.lock.symlinks.find((link) => link.path === '/etc/mtab');
+  assert.equal(source.target, '../proc/mounts');
+  assert.equal(fs.readlinkSync(path.join(f.sourceRoot, 'etc/mtab')), source.target);
+  const receipt = f.build();
+  assert.deepEqual(
+    receipt.symlinks.find((link) => link.path === '/etc/mtab'),
+    {
+      ...source,
+      sourceTarget: '../proc/mounts',
+      target: '/proc/mounts',
+    },
+  );
+  assert.equal(fs.readlinkSync(path.join(f.outputRoot, 'etc/mtab')), '/proc/mounts');
+  assert.equal(fs.readlinkSync(path.join(f.sourceRoot, 'etc/mtab')), '../proc/mounts');
+  f.verify(receipt);
+  const forged = structuredClone(receipt);
+  forged.symlinks.find((link) => link.path === '/etc/mtab').sourceTarget = '/proc/mounts';
+  assert.throws(() => assertNativeReceipt(forged, f.lock, f.lockSha256));
+});
+
+test('a different donor mount-table target is rejected even if it is equivalent', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.sourceRoot, 'etc/mtab');
+  fs.unlinkSync(file);
+  fs.symlinkSync('/proc/mounts', file);
+  assert.throws(() => f.build(), /Changed donor symlink/);
+  assert.equal(fs.existsSync(f.outputRoot), false);
+});
+
+test('final mount-table verification accepts only the derived exact target', (t) => {
+  for (const target of ['../proc/mounts', '/proc/self/mounts', '/etc/passwd']) {
+    const f = fixture(t);
+    const receipt = f.build();
+    const file = path.join(f.outputRoot, 'etc/mtab');
+    fs.unlinkSync(file);
+    fs.symlinkSync(target, file);
+    assert.throws(() => f.verify(receipt), /Native symlink target/);
+  }
+});
+
+test('a regular native file cannot be replaced with a symlink to identical bytes', (t) => {
+  const f = fixture(t);
+  const receipt = f.build();
+  const file = path.join(f.outputRoot, f.lock.node.path);
+  const outside = path.join(f.directory, 'same-node-bytes');
+  fs.renameSync(file, outside);
+  fs.symlinkSync(outside, file);
+  assert.throws(() => f.verify(receipt), { code: 'ELOOP' });
+});
+
+for (const [label, mutate] of [
+  [
+    'nonregular file',
+    (file) => {
+      fs.unlinkSync(file);
+      fs.mkdirSync(file);
+    },
+  ],
+  ['wrong file mode', (file) => fs.chmodSync(file, 0o777)],
+  [
+    'same-size wrong hash',
+    (file) => {
+      const bytes = fs.readFileSync(file);
+      bytes[0] ^= 1;
+      fs.writeFileSync(file, bytes);
+    },
+  ],
+]) {
+  test(
+    `native verification closes its descriptor after ${label} rejection`,
+    { skip: process.platform !== 'linux' },
+    (t) => {
+      const f = fixture(t);
+      const receipt = f.build();
+      mutate(path.join(f.outputRoot, f.lock.node.path));
+      const before = fs.readdirSync('/proc/self/fd').length;
+      for (let attempt = 0; attempt < 8; attempt++) assert.throws(() => f.verify(receipt));
+      assert.equal(fs.readdirSync('/proc/self/fd').length, before);
+    },
+  );
+}
+
 for (const [label, mutate] of [
   ['native bytes', (f) => fs.appendFileSync(path.join(f.sourceRoot, f.lock.node.path), 'tamper')],
   [

@@ -93,3 +93,19 @@ Primary references:
 - [Official Node image source](https://github.com/nodejs/docker-node/tree/b2c4882ec26580c99b471818debd76e04aac40d7)
 - [Alpine release support](https://alpinelinux.org/releases/)
 - [Prisma Docker deployment and musl compatibility](https://www.prisma.io/docs/guides/v7/deployment/docker)
+
+
+### Final-container normalization and file descriptor integrity
+
+Docker initializes `/etc/mtab` as `/proc/mounts`. The donor's equivalent relative
+link is verified unchanged at assembly input; the one derived absolute target
+is recorded alongside its original `sourceTarget` in the receipt. Every final
+symlink still requires its exact recorded target. The donor package lock and
+original APK records are not rewritten to hide this derivation.
+
+Retained-file checks open with `O_NOFOLLOW`, validate metadata with `fstat` and
+hash that same descriptor. This removes the check/read race reported by the
+actual candidate's CodeQL run. The Prisma engine's observed SHA-256 is committed
+and enforced during build and final execution; acceptance also requires the
+exact official checksum endpoint to return a matching value. No unavailable
+checksum response can satisfy that gate.

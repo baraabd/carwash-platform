@@ -77,3 +77,38 @@ public binary CDN, so it cannot independently retrieve that platform's official
 checksum locally. The first CI candidate records the actual engine hash and a
 bounded official-checksum diagnostic. A vendor-verified hash must be committed
 and enforced before final merge; an unavailable diagnostic is not verification.
+
+
+## First complete-container observations and follow-up
+
+Candidate `b8b18c1622abadda915ad5edf4ad8f73a2496f0e` successfully built both the
+Customer runtime and its owner migration image. The migration assembler
+executed the actual musl schema engine and recorded SHA-256
+`9a930656cac0928da66597d1b249e45a2e18cf5a3e20641baaaa4158358644d0`.
+[Customer build/probe job](https://github.com/baraabd/carwash-platform/actions/runs/48977594295/job/150644132979).
+
+Final container probes exposed Docker's initialization of `/etc/mtab` as the
+absolute link `/proc/mounts`, whereas the authentic donor stores the equivalent
+relative target `../proc/mounts`. The assembler now verifies the original donor
+link and derives the one canonical Docker target, recording `sourceTarget` in
+the receipt. Final-image verification remains exact for every symlink; no
+additional target is tolerated. [Moby initialization source](https://github.com/moby/moby/blob/master/daemon/initlayer/setup_unix.go).
+
+The first CodeQL analysis found `js/file-system-race` in native file validation.
+The repair opens the file once with `O_RDONLY | O_NOFOLLOW`, validates the same
+descriptor with `fstat`, hashes through that descriptor and closes it in a
+`finally` block. It does not suppress the alert. The nonblocking checksum-URL
+dataflow is also removed by using the exact reviewed public URL as a literal.
+[CodeQL job](https://github.com/baraabd/carwash-platform/actions/runs/48977594204/job/150642614404).
+
+The observed engine fingerprint is now a committed build/probe requirement.
+The release image gate additionally requires a successful bounded HTTPS read
+of the exact official checksum URL and agreement between that response, the
+committed pin and the actual engine bytes. An unavailable or malformed response
+fails acceptance. Vendor authenticity must therefore be established by the
+follow-up CI run; the first failed native probe did not reach that check.
+
+The follow-up passed the complete local unit gate **663/663** and Production E
+suite **391/391**, with no failures or skips. Focused descriptor/symlink/engine
+regressions, ESLint, formatting and design integrity passed before publishing
+the next complete-container candidate.

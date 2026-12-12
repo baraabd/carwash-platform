@@ -79,14 +79,15 @@ export function assessMigrationSbom(sbom) {
   };
 }
 
-/** Optional diagnostic for obtaining the official immutable engine checksum.
- * An unavailable endpoint is recorded as unavailable, never as verification.
- * A returned valid checksum is compared with the actual image below and a
- * mismatch is fatal. Neither redirects nor environment mirror URLs are used.
+export const MIGRATION_ENGINE_CHECKSUM_URL =
+  'https://binaries.prisma.sh/all_commits/0edf323efd1d98336f3f0a68684b56f689b900d3/linux-musl-openssl-3.0.x/schema-engine.sha256';
+
+/** Retrieve the mandatory official checksum without redirects or environment mirrors.
+ * Unavailable responses are retained as diagnostics and rejected by the gate.
+ * The URL is a reviewed literal; no filesystem contents are sent to a server.
  */
 export async function readMigrationVendorChecksum(request = fetch) {
-  const { engineRevision, engineTarget } = MIGRATION_RUNTIME_LOCK.prisma;
-  const url = `https://binaries.prisma.sh/all_commits/${engineRevision}/${engineTarget}/schema-engine.sha256`;
+  const url = MIGRATION_ENGINE_CHECKSUM_URL;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -118,6 +119,23 @@ export async function readMigrationVendorChecksum(request = fetch) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Bind the final engine bytes to both the committed pin and the official checksum. */
+export function verifyMigrationVendorChecksum(evidence, actualSha256) {
+  assert.equal(evidence?.url, MIGRATION_ENGINE_CHECKSUM_URL, 'Unexpected checksum source');
+  assert.equal(evidence.status, 'available', 'Official schema engine checksum is unavailable');
+  assert.equal(
+    evidence.sha256,
+    MIGRATION_RUNTIME_LOCK.prisma.engineSha256,
+    'Official schema engine checksum differs from the committed pin',
+  );
+  assert.equal(
+    actualSha256,
+    evidence.sha256,
+    'Actual migration schema engine differs from the official revision checksum',
+  );
+  return { ...evidence, verified: true };
 }
 
 async function run(partFile, reportFile) {
@@ -189,14 +207,10 @@ async function run(partFile, reportFile) {
     assertMigrationRuntimeProof(migrationProof, image.Id);
     evidence.migrationRuntime = migrationProof;
     evidence.vendorEngineChecksum = await readMigrationVendorChecksum();
-    if (evidence.vendorEngineChecksum.status === 'available') {
-      assert.equal(
-        migrationProof.receipt.schemaEngine.sha256,
-        evidence.vendorEngineChecksum.sha256,
-        'Actual migration schema engine differs from the official revision checksum',
-      );
-      evidence.vendorEngineChecksum.verified = true;
-    }
+    evidence.vendorEngineChecksum = verifyMigrationVendorChecksum(
+      evidence.vendorEngineChecksum,
+      migrationProof.receipt.schemaEngine.sha256,
+    );
     console.log(
       JSON.stringify({ event: 'migration-engine-checksum', ...evidence.vendorEngineChecksum }),
     );
