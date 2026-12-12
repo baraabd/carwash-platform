@@ -66,15 +66,15 @@ test('F003 renderer snapshot and structure are deterministic', () => {
   // These service-template hashes are not approved HTML or visual snapshots.
   assert.equal(
     snapshot('identity'),
-    '6240819d7e58622e46fabe4321b8ee88cd09ef512c6ea0af0908c6df51e09ff0',
+    'fbc013f6a3fd7deffc6d9f56b1ab4a46fb44350b12bfb0ab672aa5214d57892d',
   );
   assert.equal(
     snapshot('catalog'),
-    '0ad6388b1118c7daef8cdd01b2e1bd3ae9984138bf7963983e821fca82264bd8',
+    '39a68eb590ed349dd9848e79d7aff1a8cf03fd71efd83f14280a01484eaadb02',
   );
   assert.equal(
     snapshot('communications'),
-    '12adb96ee94f5bf0e2e2ed9b500ab908f48fb8c83f0204af3ba91d23c4460ac5',
+    'eaf728e6f05393131f440ecfb187c86a5953b0e1ec835b2ecdb12ac3c7362acd',
   );
 });
 

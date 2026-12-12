@@ -49,9 +49,15 @@ against older replica lease updates or deletion. The retirement timestamp and
 correlation ID remain in the owner database; no personal command payload is
 needed in browser storage.
 
-Migration `20261212090000_booking_create_recovery_fence` is additive. Deploy it
-before the new Booking API and the customer bundle. Keep the migration and its
-tombstones when rolling application code back; deleting a tombstone could
+Migration `20261212090000_booking_create_recovery_fence` is additive. Its follow-up
+`20261212091000_booking_create_recovery_function_acl` removes direct PUBLIC
+execution of the guard and disables PUBLIC execution for future functions owned
+by the Booking migration identity. The trigger retains invoker rights and works
+for Booking runtime writes without granting the runtime direct EXECUTE. These
+database ACLs have no Prisma schema-model representation.
+
+Apply both migrations before the new Booking API and customer bundle. Keep them
+and their tombstones when rolling application code back; deleting a tombstone could
 permit an old delayed create. Older replicas may return a conflict for a retired
 key but cannot bind it. Readiness, hosted acceptance and rollout remain separate
 from these local implementation guarantees.
