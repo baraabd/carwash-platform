@@ -106,6 +106,33 @@ test('unavailable, malformed or oversized checksum responses cannot claim verifi
   }
 });
 
+test('official sha256sum sidecars accept publisher paths without interpreting them', async () => {
+  const checksum = MIGRATION_RUNTIME_LOCK.prisma.engineSha256;
+  for (const body of [
+    checksum,
+    `${checksum}  ./linux-musl-openssl-3.0.x/schema-engine\n`,
+    `${checksum}\t*./linux-musl-openssl-3.0.x/schema-engine\r\n`,
+    `${checksum.toUpperCase()}  ./schema-engine\n`,
+  ]) {
+    const evidence = await readMigrationVendorChecksum(async () => new globalThis.Response(body));
+    assert.equal(evidence.status, 'available');
+    assert.equal(evidence.sha256, checksum);
+    assert.equal(evidence.verified, false);
+    assert.equal(verifyMigrationVendorChecksum(evidence, checksum).verified, true);
+    assert.ok(!JSON.stringify(evidence).includes('./linux-musl'));
+  }
+  for (const body of [
+    `<html>${checksum}</html>`,
+    JSON.stringify({ sha256: checksum }),
+    `${checksum.slice(1)}  ./schema-engine`,
+    ` ${checksum}  ./schema-engine`,
+  ]) {
+    const evidence = await readMigrationVendorChecksum(async () => new globalThis.Response(body));
+    assert.equal(evidence.status, 'unavailable');
+    assert.throws(() => verifyMigrationVendorChecksum(evidence, checksum));
+  }
+});
+
 test('actual immutable image SBOM and mandatory vendor checksum are enforced before acceptance', () => {
   const source = readFileSync(
     new URL('../../../scripts/production/E/release/scan-migration-image.mjs', import.meta.url),

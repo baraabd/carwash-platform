@@ -112,3 +112,32 @@ The follow-up passed the complete local unit gate **663/663** and Production E
 suite **391/391**, with no failures or skips. Focused descriptor/symlink/engine
 regressions, ESLint, formatting and design integrity passed before publishing
 the next complete-container candidate.
+
+
+## Checksum sidecar compatibility from the second container run
+
+Candidate `56c9b0db0b435b6f3049eab6b58832662a11eeb2` passed the actual Booking,
+Admin-web and Billing native/runtime/security/SBOM gates and CodeQL reported
+zero findings. The Customer migration probe also passed its complete file,
+Node, TLS, Arabic, library and schema-engine checks. Its subsequent mandatory
+vendor-checksum check received HTTP 200 but rejected the sidecar's format.
+[Customer job](https://github.com/baraabd/carwash-platform/actions/runs/48979290114/job/150650430612).
+
+The publisher's exact-revision build workflow uses `sha256sum` on filenames
+returned by `find .`, so the checksum line includes a relative platform path.
+The custom filename restriction was incompatible with that documented output.
+The parser now follows Prisma 7.10's own `fetchChecksum` contract: validate the
+first whitespace-delimited token as exactly 64 hexadecimal digits and normalize
+its case. Trailing publisher metadata is never interpreted as a filesystem path
+or used for I/O. The 1,024-byte limit, fixed HTTPS URL, redirect refusal, timeout,
+mandatory availability, committed engine pin and actual-byte equality remain.
+[Publisher workflow at the pinned revision](https://github.com/prisma/prisma-engines/blob/0edf323efd1d98336f3f0a68684b56f689b900d3/.github/workflows/build-engines.yml).
+
+Regression cases cover bare digests, GNU checksum lines with platform-relative
+paths, binary-mode markers, CRLF and uppercase hex, plus invalid HTML/JSON,
+short tokens and unexpected leading whitespace. The corrected source still
+requires its complete GitHub verification and real vendor match before merge.
+
+The complete Production E suite passed **392/392** after this parser correction,
+with zero failures/skips. ESLint, formatting, focused native/checksum security
+regressions and all ten unchanged design artifacts also passed.

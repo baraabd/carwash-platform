@@ -108,12 +108,14 @@ export async function readMigrationVendorChecksum(request = fetch) {
         return { url, status: 'unavailable', reason: 'response-too-large', verified: false };
       chunks.push(Buffer.from(chunk));
     }
-    const match = /^([a-f0-9]{64})(?:[ \t]+[A-Za-z0-9_.-]+)?\s*$/.exec(
-      Buffer.concat(chunks).toString('utf8'),
-    );
-    if (!match)
+    // Prisma publishes sha256sum sidecars whose trailing filename can include
+    // a relative platform directory. Match its fetch-engine checksum contract:
+    // only the first whitespace-delimited token is the SHA-256. The remaining
+    // metadata is never interpreted as a path or used for any I/O.
+    const [checksum] = Buffer.concat(chunks).toString('utf8').split(/\s+/);
+    if (!/^[a-f0-9]{64}$/i.test(checksum))
       return { url, status: 'unavailable', reason: 'malformed-checksum', verified: false };
-    return { url, status: 'available', sha256: match[1], verified: false };
+    return { url, status: 'available', sha256: checksum.toLowerCase(), verified: false };
   } catch {
     return { url, status: 'unavailable', reason: 'request-failed', verified: false };
   } finally {
