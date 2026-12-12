@@ -30,16 +30,18 @@ imageTest(
   'recovery image layer rate limits fall back using the already resolved digest',
   async () => {
     const calls = [];
-    const reference = await acquireDrillImage('node:24.21.0-bookworm-slim', async (cmd, args) => {
+    const reference = await acquireDrillImage('node:24.24.0-alpine3.25', async (cmd, args) => {
       assert.equal(cmd, 'docker');
       calls.push(args);
       if (args[0] === 'buildx') return ok(JSON.stringify({ digest }));
+      if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
       return args.at(-1).startsWith(mirror) ? limited() : ok();
     });
     assert.equal(reference, `node@${digest}`);
     assert.deepEqual(calls.slice(1), [
       ['pull', '--quiet', `${mirror}/node@${digest}`],
       ['pull', '--quiet', `node@${digest}`],
+      ['image', 'inspect', '--format', '{{json .RepoDigests}}', `node@${digest}`],
     ]);
     assert.equal(calls.filter((args) => args[0] === 'buildx').length, 1);
   },
@@ -52,11 +54,12 @@ imageTest('metadata failures allow another registry to resolve the fixed version
     if (args[0] === 'buildx') {
       return args[3].startsWith(mirror) ? limited() : ok(JSON.stringify({ digest }));
     }
+    if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
     return ok();
   });
   assert.equal(reference, `${mirror}/redis@${digest}`);
   assert.equal(calls[1][3], 'redis:8.2.10-alpine');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
 });
 
 imageTest(
@@ -65,6 +68,7 @@ imageTest(
     const calls = [];
     const reference = await acquireDrillImage('prom/prometheus:v3.5.0', async (_, args) => {
       calls.push(args);
+      if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
       return args[0] === 'buildx' ? ok(JSON.stringify({ digest })) : ok();
     });
     assert.equal(reference, `prom/prometheus@${digest}`);

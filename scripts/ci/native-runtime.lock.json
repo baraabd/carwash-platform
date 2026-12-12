@@ -1,0 +1,700 @@
+{
+  "schemaVersion": 1,
+  "description": "Minimal musl rootfs copied offline from a digest-pinned official Node donor. Selected APK records and payload are preserved except fixed container-managed network files and unused OS-login shadow data. All omissions are explicit; scanner severity policy is unchanged.",
+  "architecture": "amd64",
+  "distribution": {
+    "id": "alpine",
+    "version": "3.25.0"
+  },
+  "source": {
+    "image": "node:24.24.0-alpine3.25@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
+    "indexDigest": "sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4",
+    "manifestDigest": "sha256:f20c179292581ef2924be1cd1ccbde34a37d485fe5fa4abeca0cb703c3b20b53",
+    "revision": "b2c4882ec26580c99b471818debd76e04aac40d7",
+    "apkDatabasePath": "/lib/apk/db/installed",
+    "apkDatabaseSha256": "d27ca4d6be0baac394e702e528186356eecc481565747b98848e8f8a446e3ca3"
+  },
+  "node": {
+    "version": "24.24.0",
+    "path": "/usr/local/bin/node",
+    "sha256": "4b59b8e3f3fc8e01b0ae306bc62a5e1ab33f5dd3b37e48de6af0da6a75b7d5aa",
+    "licensePath": "/usr/local/LICENSE",
+    "licenseSha256": "0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b"
+  },
+  "nativeLoader": "/lib/ld-musl-x86_64.so.1",
+  "caBundlePath": "/etc/ssl/certs/ca-certificates.crt",
+  "runtimeMountPaths": ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"],
+  "omittedPaths": ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf", "/etc/shadow"],
+  "profiles": {
+    "runtime": {
+      "packages": [
+        "alpine-baselayout-data",
+        "alpine-keys",
+        "alpine-release",
+        "ca-certificates-bundle",
+        "libgcc",
+        "libstdc++",
+        "musl"
+      ]
+    },
+    "migration": {
+      "packages": [
+        "alpine-baselayout-data",
+        "alpine-keys",
+        "alpine-release",
+        "ca-certificates-bundle",
+        "libcrypto3",
+        "libgcc",
+        "libssl3",
+        "libstdc++",
+        "musl",
+        "zlib"
+      ]
+    }
+  },
+  "packages": [
+    {
+      "name": "alpine-baselayout-data",
+      "version": "3.8.0-r0",
+      "architecture": "x86_64",
+      "license": "GPL-2.0-only",
+      "url": "https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/main/alpine-baselayout",
+      "origin": "alpine-baselayout",
+      "recordSha256": "e9f335ee33188ac2d3ab884dfe8d33adada0f40f36435376268b6b03f5671292",
+      "record": "C:Q1g+VjkMb0zFtt7b4/WzaSolH3rdo=\nP:alpine-baselayout-data\nV:3.8.0-r0\nA:x86_64\nS:10799\nI:19047\nT:Alpine base dir structure and init scripts\nU:https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/main/alpine-baselayout\nL:GPL-2.0-only\no:alpine-baselayout\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1795976648\nc:5b1304f9d08f9bd7f8780f7d0cf47f99518b6a65\nr:alpine-baselayout\nq:1000\nF:etc\nR:fstab\nZ:Q11Q7hNe8QpDS531guqCdrXBzoA/o=\nR:group\nZ:Q1oqjMWQYGzyNvr/RHHSn2kmhNFPc=\nR:hostname\nZ:Q16nVwYVXP/tChvUPdukVD2ifXOmc=\nR:hosts\nZ:Q1BD6zJKZTRWyqGnPi4tSfd3krsMU=\nR:inittab\nZ:Q1zpWG0qzx2UYnZSWaIczE+WpAIVE=\nR:modules\nZ:Q1toogjUipHGcMgECgPJX64SwUT1M=\nR:mtab\na:0:0:777\nZ:Q1aFfANMgcqDT9yYrvPxy5ePVsaZg=\nR:nsswitch.conf\nZ:Q19DBsMnv0R2fajaTjoTv0C91NOqo=\nR:passwd\nZ:Q1r+bLonZkAyBix/HLgSeDsez22Zs=\nR:profile\nZ:Q1VN0dmawDg3mBE/ljB+6bUrC7Dzc=\nR:protocols\nZ:Q11fllRTkIm5bxsZVoSNeDUn2m+0c=\nR:services\nZ:Q1oNeiKb8En3/hfoRFImI25AJFNdA=\nR:shadow\na:0:0:640\nZ:Q1miRFe6MuYCWAiVxqiFzhddegBq4=\nR:shells\nZ:Q1ojm2YdpCJ6B/apGDaZ/Sdb2xJkA=\nR:sysctl.conf\nZ:Q14upz3tfnNxZkIEsUhWn7Xoiw96g=\n\n"
+    },
+    {
+      "name": "alpine-keys",
+      "version": "2.6-r0",
+      "architecture": "x86_64",
+      "license": "MIT",
+      "url": "https://alpinelinux.org",
+      "origin": "alpine-keys",
+      "recordSha256": "881e93deeace8ba3e2bb789fbdfd3a31a6875afb86c09e76b6e7077f7f65ecf0",
+      "record": "C:Q11s9gbLftwihYvzYEEaIBC4jXbeY=\nP:alpine-keys\nV:2.6-r0\nA:x86_64\nS:12200\nI:12961\nT:Public keys for Alpine Linux packages\nU:https://alpinelinux.org\nL:MIT\no:alpine-keys\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1758215632\nc:b9f23becced4d7b3ccc0fa0f28530243ccd314a0\nr:alpine-base\nF:etc\nF:etc/apk\nF:etc/apk/keys\nR:alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub\nZ:Q1OvCFSO94z97c80mIDCxqGkh2Og4=\nR:alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub\nZ:Q1NnGuDsdQOx4ZNYfB3N97eLyGPkI=\nR:alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub\nZ:Q1lZlTESNrelWTNkL/oQzmAU8a99A=\nF:usr\nF:usr/share\nF:usr/share/apk\nF:usr/share/apk/keys\nR:alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub\nZ:Q1OvCFSO94z97c80mIDCxqGkh2Og4=\nR:alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub\nZ:Q1v7YWZYzAWoclaLDI45jEguI7YN0=\nR:alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub\nZ:Q1BTqS+H/UUyhQuzHwiBl47+BTKuU=\nR:alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub\nZ:Q1NnGuDsdQOx4ZNYfB3N97eLyGPkI=\nR:alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub\nZ:Q1Oaxdcsa6AYoPdLi0U4lO3J2we18=\nR:alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub\nZ:Q1yPq+su65ksNox3uXB+DR7P18+QU=\nR:alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub\nZ:Q1MpZDNX0LeLHvSOwVUyXiXx11NN0=\nR:alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub\nZ:Q1glCQ/eJbvA5xqcswdjFrWv5Fnk0=\nR:alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub\nZ:Q1XUdDEoNTtjlvrS+iunk6ziFgIpU=\nR:alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub\nZ:Q1lZlTESNrelWTNkL/oQzmAU8a99A=\nR:alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub\nZ:Q1WNW6Sy87HpJ3IdemQy8pju33Kms=\nR:alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub\nZ:Q1I9Dy6hryacL2YWXg+KlE6WvwEd4=\nR:alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub\nZ:Q1NSnsgmcMbU4g7j5JaNs0tVHpHVA=\nR:alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub\nZ:Q1VaMBBk4Rxv6boPLKF+I085Q8y2E=\nR:alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub\nZ:Q13hJBMHAUquPbp5jpAPFjQI2Y1vQ=\nR:alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub\nZ:Q1V/a5P9pKRJb6tihE3e8O6xaPgLU=\nR:alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub\nZ:Q13wLJrcKQajql5a1p9Q45U+ZXENA=\nR:alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub\nZ:Q1e9Du4tVYk3NWhpMqpHp8imbpFTs=\nF:usr/share/apk/keys/aarch64\nR:alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub\na:0:0:777\nZ:Q17j9nWJkQ+wfIuVQzIFrmFZ7fSOc=\nR:alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub\na:0:0:777\nZ:Q1snr+Q1UbfHyCr/cmmtVvMIS7SGs=\nF:usr/share/apk/keys/armhf\nR:alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub\na:0:0:777\nZ:Q1U9QtsdN+rYZ9Zh76EfXy00JZHMg=\nR:alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub\na:0:0:777\nZ:Q1bC+AdQ0qWBTmefXiI0PvmYOJoVQ=\nF:usr/share/apk/keys/armv7\nR:alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub\na:0:0:777\nZ:Q1U9QtsdN+rYZ9Zh76EfXy00JZHMg=\nR:alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub\na:0:0:777\nZ:Q1xbIVu7ScwqGHxXGwI22aSe5OdUY=\nF:usr/share/apk/keys/loongarch64\nR:alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub\na:0:0:777\nZ:Q1o47jWpyhkXZ0dh3oYcbisQOB03E=\nF:usr/share/apk/keys/mips64\nR:alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub\na:0:0:777\nZ:Q1hCZdFx+LvzbLtPs753je78gEEBQ=\nF:usr/share/apk/keys/ppc64le\nR:alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub\na:0:0:777\nZ:Q1t21dhCLbTJmAHXSCeOMq/2vfSgo=\nR:alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub\na:0:0:777\nZ:Q1PS9zNIPJanC8qcsc5qarEWqhV5Q=\nF:usr/share/apk/keys/riscv64\nR:alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub\na:0:0:777\nZ:Q1NVPbZavaXpsItFwQYDWbpor7yYE=\nR:alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub\na:0:0:777\nZ:Q1U6tfuKRy5J8C6iaKPMZaT/e8tbA=\nF:usr/share/apk/keys/s390x\nR:alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub\na:0:0:777\nZ:Q1sjbV2r2w0Ih2vwdzC4Jq6UI7cMQ=\nR:alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub\na:0:0:777\nZ:Q1l09xa7RnbOIC1dI9FqbaCfS/GXY=\nF:usr/share/apk/keys/x86\nR:alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub\na:0:0:777\nZ:Q1Ii51i7Nrc4uft14HhqugaUqdH64=\nR:alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub\na:0:0:777\nZ:Q1Y49eVxhpvftbQ3yAdvlLfcrPLTU=\nR:alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub\na:0:0:777\nZ:Q1HjdvcVkpBZzr1aSe3p7oQfAtm/E=\nF:usr/share/apk/keys/x86_64\nR:alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub\na:0:0:777\nZ:Q1Ii51i7Nrc4uft14HhqugaUqdH64=\nR:alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub\na:0:0:777\nZ:Q1AUFY+fwSBTcrYetjT7NHvafrSQc=\nR:alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub\na:0:0:777\nZ:Q1qKA23VzMUDle+Dqnrr5Kz+Xvty4=\n\n"
+    },
+    {
+      "name": "alpine-release",
+      "version": "3.25.0-r0",
+      "architecture": "x86_64",
+      "license": "MIT",
+      "url": "https://alpinelinux.org",
+      "origin": "alpine-base",
+      "recordSha256": "c57ca1d3181816e79fc1c7342c3d538926987e9f9f99a817d40be9a0f672d19b",
+      "record": "C:Q1k8Mj9+umYkdAv0TgXhrTBtQUWZw=\nP:alpine-release\nV:3.25.0-r0\nA:x86_64\nS:2088\nI:343\nT:Alpine release data\nU:https://alpinelinux.org\nL:MIT\no:alpine-base\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1796329990\nc:9ab452d70bdd82da9bb573e02c95d5ef0ba45892\nD:alpine-keys\nr:alpine-baselayout\nF:etc\nR:alpine-release\nZ:Q1TXHm9hELqR7kzMEWF2zw+wWOqWU=\nR:issue\nZ:Q1zCyjMnwKW6G2ZKXD95tn231eFEM=\nR:os-release\na:0:0:777\nZ:Q1YY4yfoxDpIdGB3pha26gbRNf0Eo=\nF:etc/secfixes.d\nR:alpine\nZ:Q1AhHv32ER0OeeEqdadIj4/RVW1Ag=\nF:usr\nF:usr/lib\nR:os-release\nZ:Q1BLrXcihFOeKRG2CQirE+YmGF7m4=\n\n"
+    },
+    {
+      "name": "ca-certificates-bundle",
+      "version": "20261020-r0",
+      "architecture": "x86_64",
+      "license": "MPL-2.0 AND MIT",
+      "url": "https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/",
+      "origin": "ca-certificates",
+      "recordSha256": "41795759e13e72c7ce40cd26250ddd4063e5a4151b70fe5785aaef83e420468f",
+      "record": "C:Q1aBKfNNh3rvkqGkksdsyLXQ1x7vQ=\nP:ca-certificates-bundle\nV:20261020-r0\nA:x86_64\nS:107122\nI:178791\nT:Pre generated bundle of Mozilla certificates\nU:https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/\nL:MPL-2.0 AND MIT\no:ca-certificates\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1792509150\nc:1c5642bff0a86736a8ae3a78f13977867add64ff\np:ca-certificates-cacert=20261020-r0\nr:libressl2.7-libcrypto libcrypto1.1\nF:etc\nF:etc/ssl\nR:cert.pem\na:0:0:777\nZ:Q1Nj6gTBdkZpTFW/obJGdpfvK0StA=\nF:etc/ssl/certs\nR:ca-certificates.crt\nZ:Q1mT0WUgIZu3o4++yVm+9ubDFAdCA=\nF:etc/ssl1.1\nR:cert.pem\na:0:0:777\nZ:Q1tlrPS9O4v/nypdyJVPoUkUfBJ3g=\nR:certs\na:0:0:777\nZ:Q1qE3WqZ1tRpwrmptYdQcZwzvJgds=\n\n"
+    },
+    {
+      "name": "libcrypto3",
+      "version": "3.5.10-r0",
+      "architecture": "x86_64",
+      "license": "Apache-2.0",
+      "url": "https://www.openssl.org/",
+      "origin": "openssl",
+      "recordSha256": "16baef4a4e44185e0a03b3703cbdc2cee63eb914c8711f522c0ae66f07b1185e",
+      "record": "C:Q1Rl8HLZ7bLqezeWb6m5/VnkRL9yg=\nP:libcrypto3\nV:3.5.10-r0\nA:x86_64\nS:1981258\nI:5226070\nT:Crypto library from openssl\nU:https://www.openssl.org/\nL:Apache-2.0\no:openssl\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1796138796\nc:50ad5d792191f346db948d0ca6614c561e3d3b4b\nk:100\nD:so:libc.musl-x86_64.so.1\np:so:libcrypto.so.3=3\nr:libcrypto1.1\nF:etc\nF:etc/ssl\nR:ct_log_list.cnf\nZ:Q1olh8TpdAi2QnTl4FK3TjdUiSwTo=\nR:ct_log_list.cnf.dist\nZ:Q1olh8TpdAi2QnTl4FK3TjdUiSwTo=\nR:openssl.cnf\nZ:Q1X/gHDc6qdCBD2BcfmKvpXlq9AuU=\nR:openssl.cnf.dist\nZ:Q1X/gHDc6qdCBD2BcfmKvpXlq9AuU=\nF:etc/ssl/certs\nF:etc/ssl/private\nM:0:0:750\nF:usr\nF:usr/lib\nR:libcrypto.so.3\na:0:0:755\nZ:Q11isodzm+Y3ZIpne/mnu3PqCsHjM=\nF:usr/lib/engines-3\nR:afalg.so\na:0:0:755\nZ:Q1+OxQT0t+97PteynG4P/BKozAqSk=\nR:capi.so\na:0:0:755\nZ:Q1V5dlpjq3zwMJ7ono8pqbpyFpwsc=\nR:loader_attic.so\na:0:0:755\nZ:Q1BpLHnGbelAOCKEhQ8gTS/DQEDeA=\nR:padlock.so\na:0:0:755\nZ:Q1RUPc69on0dTk7XUSUJ8Io1Qtzsw=\nF:usr/lib/ossl-modules\nR:legacy.so\na:0:0:755\nZ:Q1i004QtS4O77hFSp2ttrCjNXPHpM=\n\n"
+    },
+    {
+      "name": "libgcc",
+      "version": "15.2.0-r9",
+      "architecture": "x86_64",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "url": "https://gcc.gnu.org",
+      "origin": "gcc",
+      "recordSha256": "cce66ce6b78623ea76e46491e502cea5c05e0f8ed631260f8efc8b366a555504",
+      "record": "C:Q1fNXq2vKXnnXZbbKQ81QCJP1kg8s=\nP:libgcc\nV:15.2.0-r9\nA:x86_64\nS:80348\nI:173920\nT:GNU C compiler runtime libraries\nU:https://gcc.gnu.org\nL:GPL-2.0-or-later AND LGPL-2.1-or-later\no:gcc\nm:Ariadne Conill <ariadne@dereferenced.org>\nt:1787268632\nc:21530a8b7b00b34c648a6b3744d461f32203a885\nD:so:libc.musl-x86_64.so.1\np:so:libgcc_s.so.1=1\nr:libstdc++ binutils\nF:usr\nF:usr/lib\nR:libgcc_s.so.1\nZ:Q1YhMjxUCltajewCPNF1Ce5n5rF44=\n\n"
+    },
+    {
+      "name": "libssl3",
+      "version": "3.5.10-r0",
+      "architecture": "x86_64",
+      "license": "Apache-2.0",
+      "url": "https://www.openssl.org/",
+      "origin": "openssl",
+      "recordSha256": "fb0073a63f63523eb1279e2db28d6b690d538ffa0a085c5aab31a9ba5070b197",
+      "record": "C:Q1wi6e9Q2jwjyj9+MqJa30O2rHtO8=\nP:libssl3\nV:3.5.10-r0\nA:x86_64\nS:383412\nI:851832\nT:SSL shared libraries\nU:https://www.openssl.org/\nL:Apache-2.0\no:openssl\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1796138796\nc:50ad5d792191f346db948d0ca6614c561e3d3b4b\nk:100\nD:libcrypto3=3.5.10-r0 so:libc.musl-x86_64.so.1 so:libcrypto.so.3\np:so:libssl.so.3=3\nF:usr\nF:usr/lib\nR:libssl.so.3\na:0:0:755\nZ:Q14O/1ulCThNKPrMIkZwYx8xkSj4s=\n\n"
+    },
+    {
+      "name": "libstdc++",
+      "version": "15.2.0-r9",
+      "architecture": "x86_64",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "url": "https://gcc.gnu.org",
+      "origin": "gcc",
+      "recordSha256": "12e1b3a5a728b7d59413d1f1ebccd2a52fc7e4e18a1f94c9d9ef6b2dcb48f3db",
+      "record": "C:Q1bXjiamZZcnIP6dDM34g5BxHr7UI=\nP:libstdc++\nV:15.2.0-r9\nA:x86_64\nS:961412\nI:2804104\nT:GNU C++ standard runtime library\nU:https://gcc.gnu.org\nL:GPL-2.0-or-later AND LGPL-2.1-or-later\no:gcc\nm:Ariadne Conill <ariadne@dereferenced.org>\nt:1787268632\nc:21530a8b7b00b34c648a6b3744d461f32203a885\nD:so:libc.musl-x86_64.so.1 so:libgcc_s.so.1\np:so:libstdc++.so.6=6.0.34\nr:libstdc++ binutils\nF:usr\nF:usr/lib\nR:libstdc++.so.6\na:0:0:777\nZ:Q13xodqmmp7grmddqTm/uStPQKf24=\nR:libstdc++.so.6.0.34\na:0:0:755\nZ:Q124rvv+HJTGVBo161fAnF2PV5Djk=\n\n"
+    },
+    {
+      "name": "musl",
+      "version": "1.2.6-r7",
+      "architecture": "x86_64",
+      "license": "MIT",
+      "url": "https://musl.libc.org/",
+      "origin": "musl",
+      "recordSha256": "b8b41de3938861c45ffacfa447cde4e9c90f06eddae59ccdd39801c2ecb24393",
+      "record": "C:Q1VPLhJlEs16glt3PVwsn8AmZb1OI=\nP:musl\nV:1.2.6-r7\nA:x86_64\nS:415472\nI:670312\nT:the musl c library (libc) implementation\nU:https://musl.libc.org/\nL:MIT\no:musl\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1796025895\nc:68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac\np:so:libc.musl-x86_64.so.1=1\nF:lib\nR:ld-musl-x86_64.so.1\na:0:0:755\nZ:Q1tmzMaXvIXZYwekoH7SBdBqOeLdQ=\nR:libc.musl-x86_64.so.1\na:0:0:777\nZ:Q17yJ3JFNypA4mxhJJr0ou6CzsJVI=\n\n"
+    },
+    {
+      "name": "zlib",
+      "version": "1.4-r0",
+      "architecture": "x86_64",
+      "license": "Zlib",
+      "url": "https://zlib.net/",
+      "origin": "zlib",
+      "recordSha256": "bb4b232640d522ed8424e518a02a9912aa812c7e160cf2e3aa11685fe31612f9",
+      "record": "C:Q1qDG2JUDatFRrLWszVx3sU+o38Qo=\nP:zlib\nV:1.4-r0\nA:x86_64\nS:56759\nI:108376\nT:A compression/decompression Library\nU:https://zlib.net/\nL:Zlib\no:zlib\nm:Natanael Copa <ncopa@alpinelinux.org>\nt:1793920514\nc:b2950bb0ed4be3c96c018350a4d1848316bf211c\nD:so:libc.musl-x86_64.so.1\np:so:libz.so.1=1.4\nF:usr\nF:usr/lib\nR:libz.so.1\na:0:0:777\nZ:Q1MRhDGR4gDUEgMdrhw6ZB3CJjhdw=\nR:libz.so.1.4\na:0:0:755\nZ:Q1XuvxP8LhT++t50J9wVJVP1tpy10=\n\n"
+    }
+  ],
+  "files": [
+    {
+      "path": "/etc/alpine-release",
+      "sha256": "789e1aa3958f95d5ac81ced531231e0203da5fe8f1e711151fa09ed9e8fea847",
+      "size": 7,
+      "mode": 420,
+      "origin": "apk:alpine-release"
+    },
+    {
+      "path": "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "sha256": "9c102bcc376af1498d549b77bdbfa815ae86faa1d2d82f040e616b18ef2df2d4",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+      "sha256": "12f899e55a7691225603d6fb3324940fc51cd7f133e7ead788663c2b7eecb00c",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+      "sha256": "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/etc/fstab",
+      "sha256": "a3efca2e8d62785c87517283092b4c800d88612b6f3f06b80a4c2f39d8e68841",
+      "size": 89,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/group",
+      "sha256": "ceddf0da7d501f51486190fb2a1d44dca4be170f7371abfa6ae221090c1ec4f1",
+      "size": 540,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/hostname",
+      "sha256": "d906aecb61d076a967d9ffe8821c7b04b063f72df9d9e35b33ef36b1c0d98f16",
+      "size": 10,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/hosts",
+      "sha256": "e3998dbe02b51dada33de87ae43d18a93ab6915b9e34f5a751bf2b9b25a55492",
+      "size": 79,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/inittab",
+      "sha256": "7326d8ad56bf5fea63b1ca516a747ff6e6723e25ae84a93c31620b03de6c001d",
+      "size": 570,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/issue",
+      "sha256": "38067b456a5325d51af3925baf2254ec4b7ea1ae0b450a4879885746c105839f",
+      "size": 51,
+      "mode": 420,
+      "origin": "apk:alpine-release"
+    },
+    {
+      "path": "/etc/modules",
+      "sha256": "2c881de75a5409c35d2433a24f180b8b02ba478ef2c1c60ea3434a35bcbc335d",
+      "size": 15,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/nsswitch.conf",
+      "sha256": "0afd94c183d30a348b45057f6bf468e121aa448a7641109addb5bb8e282f514d",
+      "size": 205,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/passwd",
+      "sha256": "17dd1d5ea465c04d1318b3e0c8d8bc22ea02527dd7d3a2be7887dd4a804ab519",
+      "size": 739,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/profile",
+      "sha256": "87e8643d3ce156de0c09370d4d39446f30bd00d264bea248abc191c4d7b9df3e",
+      "size": 547,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/protocols",
+      "sha256": "4959498abbadaa1e50894a266f8d0d94500101cfe5b5f09dcad82e9d5bdfab46",
+      "size": 3144,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/secfixes.d/alpine",
+      "sha256": "3eb9285b1106cdcdc69b35165cefcc614918a4347937f96d80c53d7a79648200",
+      "size": 97,
+      "mode": 420,
+      "origin": "apk:alpine-release"
+    },
+    {
+      "path": "/etc/services",
+      "sha256": "f6183055fd949f9c53d49ee620f85d0150123ea691d25ed1bba0c641b4ee2f48",
+      "size": 12813,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/shadow",
+      "sha256": "8feb7f6d556ab6d4c89783bb330495950c9eee5e5d17de542a0e184e92263fb9",
+      "size": 286,
+      "mode": 416,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/shells",
+      "sha256": "24be6ceb236610df45684c83b06c918ae45635be55f69975e43676b7595bbc5f",
+      "size": 38,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/ssl/certs/ca-certificates.crt",
+      "sha256": "5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b",
+      "size": 178791,
+      "mode": 420,
+      "origin": "apk:ca-certificates-bundle"
+    },
+    {
+      "path": "/etc/ssl/ct_log_list.cnf",
+      "sha256": "f1c1803d13d1d0b755b13b23c28bd4e20e07baf9f2b744c9337ba5866aa0ec3b",
+      "size": 412,
+      "mode": 420,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/etc/ssl/ct_log_list.cnf.dist",
+      "sha256": "f1c1803d13d1d0b755b13b23c28bd4e20e07baf9f2b744c9337ba5866aa0ec3b",
+      "size": 412,
+      "mode": 420,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/etc/ssl/openssl.cnf",
+      "sha256": "a65a2cb9f4ee8ffdc7ef4f0ac600c0bdafb95b7b1ab457188ac610a62f5ad6b3",
+      "size": 12411,
+      "mode": 420,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/etc/ssl/openssl.cnf.dist",
+      "sha256": "a65a2cb9f4ee8ffdc7ef4f0ac600c0bdafb95b7b1ab457188ac610a62f5ad6b3",
+      "size": 12411,
+      "mode": 420,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/etc/sysctl.conf",
+      "sha256": "8bba47da45bc8715c69ac904a60410eabffaa7bbbef640f9c1368ab9c48493d0",
+      "size": 53,
+      "mode": 420,
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/lib/ld-musl-x86_64.so.1",
+      "sha256": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647",
+      "size": 670312,
+      "mode": 493,
+      "origin": "apk:musl"
+    },
+    {
+      "path": "/usr/lib/engines-3/afalg.so",
+      "sha256": "9d2752401e24426ab1a384b9237a46f7aa726b79b07fd59cc7f00512353bbdb3",
+      "size": 18504,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/lib/engines-3/capi.so",
+      "sha256": "9221e162b02cc1cce59a9feda12be249490b02591b6efeaf99b8334f9236ca41",
+      "size": 13864,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/lib/engines-3/loader_attic.so",
+      "sha256": "9c6ab9de723617599c6d3e65d482e2861bade4753d4ee31ab18ea2779933f9ad",
+      "size": 47608,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/lib/engines-3/padlock.so",
+      "sha256": "9cd97e275867e24c3141add07db8aec400c952cc517111a7673b14364c1bc710",
+      "size": 22360,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/lib/libcrypto.so.3",
+      "sha256": "562391bace1db9f892b4c99fbba2d682b0035eb0374fe7e90e073c7189297c19",
+      "size": 4997904,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/lib/libgcc_s.so.1",
+      "sha256": "5ea51dd885b6fc691eccc569d0bda739204204f6161e97075b26dc9c050d1ca1",
+      "size": 173920,
+      "mode": 420,
+      "origin": "apk:libgcc"
+    },
+    {
+      "path": "/usr/lib/libssl.so.3",
+      "sha256": "8209a47c8a56c45ff5499e34b4e4a583520eb920ed3da76650bd3185ffe1b31c",
+      "size": 851832,
+      "mode": 493,
+      "origin": "apk:libssl3"
+    },
+    {
+      "path": "/usr/lib/libstdc++.so.6.0.34",
+      "sha256": "7b0bcdd718be1b74e7fe64873eb46798a0020cac52f216e9be95a0aea4d47145",
+      "size": 2804104,
+      "mode": 493,
+      "origin": "apk:libstdc++"
+    },
+    {
+      "path": "/usr/lib/libz.so.1.4",
+      "sha256": "9995c2fe07ba436423709dd8ce6a186c2c6b3db7ac7719496a55554c4a95274e",
+      "size": 108376,
+      "mode": 493,
+      "origin": "apk:zlib"
+    },
+    {
+      "path": "/usr/lib/os-release",
+      "sha256": "08b29dd1aafc1cdb2be3f349fe3b9139e67d11587c71426aa4e63a39fa33158c",
+      "size": 188,
+      "mode": 420,
+      "origin": "apk:alpine-release"
+    },
+    {
+      "path": "/usr/lib/ossl-modules/legacy.so",
+      "sha256": "8e3fbf4a434bfe2ead627e5bcbc080fa3923b39ca36a250d64255352512bd4c6",
+      "size": 100184,
+      "mode": 493,
+      "origin": "apk:libcrypto3"
+    },
+    {
+      "path": "/usr/local/LICENSE",
+      "sha256": "0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b",
+      "size": 157609,
+      "mode": 420,
+      "origin": "node"
+    },
+    {
+      "path": "/usr/local/bin/node",
+      "sha256": "4b59b8e3f3fc8e01b0ae306bc62a5e1ab33f5dd3b37e48de6af0da6a75b7d5aa",
+      "size": 132542344,
+      "mode": 493,
+      "origin": "node"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "sha256": "9c102bcc376af1498d549b77bdbfa815ae86faa1d2d82f040e616b18ef2df2d4",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
+      "sha256": "ebf31683b56410ecc4c00acd9f6e2839e237a3b62b5ae7ef686705c7ba0396a9",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+      "sha256": "1bb2a846c0ea4ca9d0e7862f970863857fc33c32f5506098c636a62a726a847b",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+      "sha256": "12f899e55a7691225603d6fb3324940fc51cd7f133e7ead788663c2b7eecb00c",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+      "sha256": "73867d92083f2f8ab899a26ccda7ef63dfaa0032a938620eda605558958a8041",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub",
+      "sha256": "9a4cd858d9710963848e6d5f555325dc199d1c952b01cf6e64da2c15deedbd97",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub",
+      "sha256": "780b3ed41786772cbc7b68136546fa3f897f28a23b30c72dde6225319c44cfff",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub",
+      "sha256": "59c01c57b446633249f67c04b115dd6787f4378f183dff2bbf65406df93f176d",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub",
+      "sha256": "db0b49163f07ffba64a5ca198bcf1688610b0bd1f0d8d5afeaf78559d73f2278",
+      "size": 451,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+      "sha256": "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub",
+      "sha256": "128d34d4aec39b0daedea8163cd8dc24dff36fd3d848630ab97eeb1d3084bbb3",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub",
+      "sha256": "10877cce0a935e46ad88cb79e174a2491680508eccda08e92bf04fb9bf37fbc1",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub",
+      "sha256": "4a095a9daca86da496a3cd9adcd95ee2197fdbeb84638656d469f05a4d740751",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub",
+      "sha256": "0caf5662fde45616d88cfd7021b7bda269a2fcaf311e51c48945a967a609ec0b",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",
+      "sha256": "ebe717d228555aa58133c202314a451f81e71f174781fd7ff8d8970d6cfa60da",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+      "sha256": "d11f6b21c61b4274e182eb888883a8ba8acdbf820dcc7a6d82a7d9fc2fd2836d",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub",
+      "sha256": "40a216cbd163f22e5f16a9e0929de7cde221b9cbae8e36aa368b1e128afe0a31",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub",
+      "sha256": "7cf4cb8314e6ccc985b0d7f1aa0c6e0a81e3588f69a41f383af7a63d1ba61793",
+      "size": 800,
+      "mode": 420,
+      "origin": "apk:alpine-keys"
+    }
+  ],
+  "symlinks": [
+    {
+      "path": "/etc/mtab",
+      "target": "../proc/mounts",
+      "origin": "apk:alpine-baselayout-data"
+    },
+    {
+      "path": "/etc/os-release",
+      "target": "../usr/lib/os-release",
+      "origin": "apk:alpine-release"
+    },
+    {
+      "path": "/etc/ssl/cert.pem",
+      "target": "certs/ca-certificates.crt",
+      "origin": "apk:ca-certificates-bundle"
+    },
+    {
+      "path": "/etc/ssl1.1/cert.pem",
+      "target": "/etc/ssl/cert.pem",
+      "origin": "apk:ca-certificates-bundle"
+    },
+    {
+      "path": "/etc/ssl1.1/certs",
+      "target": "/etc/ssl/certs",
+      "origin": "apk:ca-certificates-bundle"
+    },
+    {
+      "path": "/lib/libc.musl-x86_64.so.1",
+      "target": "ld-musl-x86_64.so.1",
+      "origin": "apk:musl"
+    },
+    {
+      "path": "/usr/lib/libstdc++.so.6",
+      "target": "libstdc++.so.6.0.34",
+      "origin": "apk:libstdc++"
+    },
+    {
+      "path": "/usr/lib/libz.so.1",
+      "target": "libz.so.1.4",
+      "origin": "apk:zlib"
+    },
+    {
+      "path": "/usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/armhf/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/armhf/alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/armv7/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/armv7/alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/loongarch64/alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/mips64/alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/ppc64le/alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/ppc64le/alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/riscv64/alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/riscv64/alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+      "origin": "apk:alpine-keys"
+    },
+    {
+      "path": "/usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+      "target": "../alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+      "origin": "apk:alpine-keys"
+    }
+  ]
+}

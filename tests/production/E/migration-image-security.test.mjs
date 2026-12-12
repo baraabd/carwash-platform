@@ -1,225 +1,160 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { expectedNativeReceipt, readNativeLock } from '../../../scripts/ci/native-rootfs.mjs';
+import { NATIVE_NODE_CLOSURE_PATHS } from '../../../scripts/ci/runtime-hardening.mjs';
 import { assessMigrationScan } from '../../../scripts/production/E/release/scan-migration-image.mjs';
 import {
-  packageFiles,
-  parseControl,
+  assertSchemaEngineElf,
   parseNativeDependencies,
-  validateRuntimeLock,
-} from '../../../scripts/production/E/release/migration-rootfs.mjs';
+  parseNativeDependencyListing,
+} from '../../../scripts/production/E/release/migration-native-policy.mjs';
 import {
   MIGRATION_RUNTIME_LOCK,
   MIGRATION_RUNTIME_LOCK_SHA256,
-  MIGRATION_REMOVED_CONVERTER_PATHS,
   assertMigrationRuntimeLock,
+  assertMigrationRuntimeProof,
   assertMigrationRuntimeReceipt,
-  parseNativeDependencyListing,
 } from '../../../scripts/production/E/release/migration-runtime.mjs';
 
 const imageId = `sha256:${'a'.repeat(64)}`;
-const hash = 'b'.repeat(64);
-const report = () => ({
-  SchemaVersion: 2,
-  ArtifactType: 'container_image',
-  Metadata: { ImageID: imageId, OS: { Family: 'debian', Name: '12' } },
-  Results: [{ Target: 'debian', Vulnerabilities: [], Secrets: [] }],
-});
+const { lock: nativeLock, sha256: nativeLockSha256 } = readNativeLock();
+const nativeInventory = () =>
+  structuredClone(expectedNativeReceipt(nativeLock, nativeLockSha256, 'migration'));
 
+// Classifier fixtures only. The release gate must execute the real final image.
 function receipt() {
-  const files = new Map();
-  const file = (name) => {
-    files.set(name, { path: name, sha256: hash });
-    return name;
-  };
-  const packages = MIGRATION_RUNTIME_LOCK.packages.map((item) => ({
-    ...item,
-    recordPath: file('/var/lib/dpkg/status.d/' + item.name),
-    recordSha256: hash,
-    originalControlPath: file('/usr/share/carwash/package-control/' + item.name),
-    originalControlSha256: hash,
-    md5sumsPath: file('/var/lib/dpkg/status.d/' + item.name + '.md5sums'),
-    md5sumsSha256: hash,
-    copyrightPath: file('/usr/share/doc/' + item.name + '/copyright'),
-    copyrightRealPath: '/usr/share/doc/' + item.name + '/copyright',
-    copyrightSha256: hash,
+  const nativeRootfs = nativeInventory();
+  const libraries = [
+    ['ld-musl-x86_64.so.1', nativeLock.nativeLoader],
+    ['libc.musl-x86_64.so.1', nativeLock.nativeLoader],
+    ['libcrypto.so.3', '/usr/lib/libcrypto.so.3'],
+    ['libssl.so.3', '/usr/lib/libssl.so.3'],
+  ].map(([name, file]) => ({
+    name,
+    path: file,
+    sha256: nativeRootfs.files.find((entry) => entry.path === file).sha256,
   }));
-  const nativeLoader = file('/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2');
-  const node = file('/usr/local/bin/node');
-  const libc = file('/lib/x86_64-linux-gnu/libc.so.6');
-  const ca = file('/etc/ssl/certs/ca-certificates.crt');
+  libraries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
   return {
-    schemaVersion: 1,
+    schemaVersion: 3,
     kind: 'carwash-migration-runtime',
     lockSha256: MIGRATION_RUNTIME_LOCK_SHA256,
     nodeImage: MIGRATION_RUNTIME_LOCK.nodeImage,
-    nodeVersion: '24.21.0',
-    architecture: 'amd64',
-    distribution: { id: 'debian', version: '12' },
-    nativeLoader,
-    packages,
-    files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)),
-    nativeDependencies: [
-      {
-        role: 'node',
-        binary: node,
-        libraries: [
-          { name: 'ld-linux-x86-64.so.2', path: nativeLoader },
-          { name: 'libc.so.6', path: libc },
-        ],
-      },
-      {
-        role: 'schema-engine',
-        binary: '/migrate/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x',
-        libraries: [
-          { name: 'ld-linux-x86-64.so.2', path: nativeLoader },
-          { name: 'libc.so.6', path: libc },
-        ],
-      },
-    ],
-    caBundle: { path: ca, sha256: hash, certificateCount: 1 },
+    nativeRootfs,
+    schemaEngine: {
+      version: '7.10.0',
+      target: 'linux-musl-openssl-3.0.x',
+      revision: MIGRATION_RUNTIME_LOCK.prisma.engineRevision,
+      versionOutput: `schema-engine-cli ${MIGRATION_RUNTIME_LOCK.prisma.engineRevision}`,
+      binary:
+        '/migrate/node_modules/.pnpm/@prisma+engines@7.10.0/node_modules/@prisma/engines/schema-engine-linux-musl-openssl-3.0.x',
+      sha256: MIGRATION_RUNTIME_LOCK.prisma.engineSha256,
+      libraries,
+    },
   };
 }
 
-const migrationProof = () => ({
-  imageId,
-  schemaVersion: 2,
-  role: 'migration',
-  architecture: 'amd64',
-  node: 'v24.21.0',
-  prisma: '7.10.0',
-  uid: 1000,
-  lockSha256: MIGRATION_RUNTIME_LOCK_SHA256,
-  receipt: receipt(),
-  schemaEngine: true,
-  crypto: true,
-  tls: true,
-  packageInventory: true,
-  toolSurface: true,
-  fileIntegrity: true,
-  nativeClosure: true,
-  unicode: true,
-  arabic: true,
-  intl: true,
-  absentPaths: [...MIGRATION_REMOVED_CONVERTER_PATHS],
+function proof() {
+  const value = receipt();
+  return {
+    imageId,
+    schemaVersion: 3,
+    role: 'migration',
+    architecture: 'amd64',
+    node: 'v24.24.0',
+    prisma: '7.10.0',
+    uid: 1000,
+    lockSha256: MIGRATION_RUNTIME_LOCK_SHA256,
+    receipt: value,
+    schemaEngine: true,
+    nativeClosure: true,
+    fileIntegrity: true,
+    native: {
+      schemaVersion: 1,
+      profile: 'migration',
+      receipt: value.nativeRootfs,
+      lockSha256: nativeLockSha256,
+      node: 'v24.24.0',
+      openssl: '3.5.10',
+      uid: 1000,
+      platform: 'linux',
+      architecture: 'amd64',
+      kernel: '6.18.64',
+      crypto: true,
+      tls: true,
+      unicode: true,
+      arabic: true,
+      intl: true,
+      packageInventory: true,
+      nativeClosure: NATIVE_NODE_CLOSURE_PATHS.map((file) => ({
+        path: file,
+        sha256: value.nativeRootfs.files.find((entry) => entry.path === file).sha256,
+      })).sort((a, b) => a.path.localeCompare(b.path, 'en')),
+    },
+  };
+}
+
+const report = () => ({
+  SchemaVersion: 2,
+  ArtifactType: 'container_image',
+  Metadata: { ImageID: imageId, OS: { Family: 'alpine', Name: '3.25.0' } },
+  Results: [
+    {
+      Target: 'migration (alpine 3.25.0)',
+      Class: 'os-pkgs',
+      Type: 'alpine',
+      Vulnerabilities: [],
+      Secrets: [],
+    },
+  ],
 });
 
-test('unbound migration native proof cannot exempt blocking findings, including removed converters', () => {
-  const value = report();
-  for (const [id, name] of [
-    ['CVE-2026-121758', 'libc6'],
-    ['CVE-2026-107494', 'libssl3'],
-    ['CVE-2026-124709', 'libssl3'],
-    ['CVE-2026-124851', 'libzstd1'],
-  ])
-    value.Results[0].Vulnerabilities.push({
-      VulnerabilityID: id,
-      PkgName: name,
-      InstalledVersion: 'observed-version',
-      Severity: 'HIGH',
-    });
-  value.Results[0].Vulnerabilities.push({
-    VulnerabilityID: 'CVE-2099-UNKNOWN',
-    PkgName: 'libc6',
-    Severity: 'UNKNOWN',
+test('migration proof binds Node and Prisma to the same Alpine image', () => {
+  assert.doesNotThrow(() => assertMigrationRuntimeLock(MIGRATION_RUNTIME_LOCK));
+  assert.doesNotThrow(() => assertMigrationRuntimeReceipt(receipt()));
+  assert.doesNotThrow(() => assertMigrationRuntimeProof(proof(), imageId));
+  assert.deepEqual(assessMigrationScan(report(), imageId, proof()), {
+    findings: [],
+    assessments: [],
+    secretCount: 0,
+    blocking: [],
   });
-  value.Results[0].Vulnerabilities.push({
-    VulnerabilityID: 'CVE-2099-CRITICAL',
-    PkgName: 'other',
-    Severity: 'CRITICAL',
-  });
-  assert.equal(assessMigrationScan(value, imageId).blocking.length, 6);
-  assert.equal(assessMigrationScan(value, imageId, migrationProof()).blocking.length, 6);
-  for (const change of [
-    { role: 'runtime' },
-    { schemaVersion: 1 },
-    { imageId: `sha256:${'c'.repeat(64)}` },
-    { schemaEngine: false },
-    { fileIntegrity: false },
-    { nativeClosure: false },
-    { packageInventory: false },
-    { absentPaths: [] },
-    { lockSha256: 'c'.repeat(64) },
-    { prisma: '7.9.0' },
-    { uid: 0 },
-  ])
-    assert.throws(() => assessMigrationScan(value, imageId, { ...migrationProof(), ...change }));
 });
 
-test('migration receipts reject donor, package, checksum and dependency provenance drift', () => {
-  const verify = (value) =>
-    assertMigrationRuntimeReceipt(value, MIGRATION_RUNTIME_LOCK, MIGRATION_RUNTIME_LOCK_SHA256);
-  assert.doesNotThrow(() => verify(receipt()));
+test('migration lock refuses mutable donors, other architectures, glibc targets and unreviewed engines', () => {
   for (const mutate of [
-    (value) => {
-      value.nodeImage = `docker.io/library/node@sha256:${'c'.repeat(64)}`;
+    (v) => {
+      v.nodeImage = 'node:24.24.0-alpine3.25';
     },
-    (value) => {
-      value.distribution.version = '13';
+    (v) => {
+      v.architecture = 'arm64';
     },
-    (value) => {
-      value.packages[0].version = 'different';
+    (v) => {
+      v.distribution.id = 'debian';
     },
-    (value) => {
-      value.packages[0].originalControlSha256 = 'c'.repeat(64);
+    (v) => {
+      v.distribution.version = '3.24.0';
     },
-    (value) => {
-      value.packages[0].md5sumsPath = '/tmp/rewritten';
+    (v) => {
+      v.nodeVersion = '24.21.0';
     },
-    (value) => {
-      value.packages[0].copyrightRealPath = '/tmp/untracked-license';
+    (v) => {
+      v.nativeRuntimeLock = '/tmp/unreviewed.lock.json';
     },
-    (value) => {
-      value.packages.pop();
+    (v) => {
+      v.prisma.version = '7.9.0';
     },
-    (value) => {
-      value.files.push(value.files[0]);
+    (v) => {
+      v.prisma.engineTarget = 'debian-openssl-3.0.x';
     },
-    (value) => {
-      value.files = value.files.filter((item) => item.path !== '/usr/local/bin/node');
+    (v) => {
+      v.prisma.engineRevision = 'c'.repeat(40);
     },
-    (value) => {
-      value.nativeDependencies.pop();
+    (v) => {
+      delete v.prisma.engineSha256;
     },
-    (value) => {
-      value.nativeDependencies[1].binary = '/deploy/engine';
-    },
-    (value) => {
-      value.nativeDependencies[0].libraries[0].path = '/builder/libc.so.6';
-    },
-    (value) => {
-      value.caBundle.certificateCount = 0;
-    },
-    (value) => {
-      delete value.caBundle.sha256;
-      value.files = value.files.filter((item) => item.path !== value.caBundle.path);
-    },
-  ]) {
-    const changed = receipt();
-    mutate(changed);
-    assert.throws(() => verify(changed));
-  }
-});
-
-test('migration lock rejects mutable, insecure or incomplete package inputs', () => {
-  for (const mutate of [
-    (value) => {
-      value.nodeImage = 'node:24.21.0-bookworm-slim';
-    },
-    (value) => {
-      value.packages[0].sha256 = 'unverified';
-    },
-    (value) => {
-      value.packages[0].url = value.packages[0].url.replace('https:', 'http:');
-    },
-    (value) => {
-      value.packages.push(value.packages[0]);
-    },
-    (value) => {
-      value.packages = value.packages.filter((item) => item.name !== 'libssl3');
+    (v) => {
+      v.prisma.engineSha256 = 'unverified';
     },
   ]) {
     const changed = structuredClone(MIGRATION_RUNTIME_LOCK);
@@ -228,155 +163,316 @@ test('migration lock rejects mutable, insecure or incomplete package inputs', ()
   }
 });
 
-test('native loader output must resolve every dependency without fallback or ambiguity', () => {
+test('receipts reject rewritten APK inventory and native engine provenance drift', () => {
+  for (const mutate of [
+    (v) => {
+      v.schemaVersion = 2;
+    },
+    (v) => {
+      v.lockSha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.nodeImage = `docker.io/library/node@sha256:${'c'.repeat(64)}`;
+    },
+    (v) => {
+      v.nativeRootfs.profile = 'runtime';
+    },
+    (v) => {
+      v.nativeRootfs.packages.pop();
+    },
+    (v) => {
+      v.nativeRootfs.source.apkDatabaseSha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.nativeRootfs.files[0].sha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.nativeRootfs.symlinks[0].target = '/untracked';
+    },
+    (v) => {
+      v.schemaEngine.version = '7.9.0';
+    },
+    (v) => {
+      v.schemaEngine.target = 'debian-openssl-3.0.x';
+    },
+    (v) => {
+      v.schemaEngine.revision = 'c'.repeat(40);
+    },
+    (v) => {
+      v.schemaEngine.versionOutput += ' unverified';
+    },
+    (v) => {
+      v.schemaEngine.binary = '/migrate/../host/schema-engine-linux-musl-openssl-3.0.x';
+    },
+    (v) => {
+      v.schemaEngine.binary =
+        '/migrate/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x';
+    },
+    (v) => {
+      v.schemaEngine.sha256 = 'unverified';
+    },
+    (v) => {
+      v.schemaEngine.sha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.schemaEngine.libraries[0].path = '/host/ld-musl-x86_64.so.1';
+    },
+    (v) => {
+      v.schemaEngine.libraries[0].sha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.schemaEngine.libraries.push(v.schemaEngine.libraries[0]);
+    },
+    (v) => {
+      v.schemaEngine.libraries.reverse();
+    },
+  ]) {
+    const changed = receipt();
+    mutate(changed);
+    assert.throws(() => assertMigrationRuntimeReceipt(changed));
+  }
+  for (const name of [
+    'ld-musl-x86_64.so.1',
+    'libc.musl-x86_64.so.1',
+    'libssl.so.3',
+    'libcrypto.so.3',
+  ]) {
+    const changed = receipt();
+    changed.schemaEngine.libraries = changed.schemaEngine.libraries.filter(
+      (library) => library.name !== name,
+    );
+    assert.throws(() => assertMigrationRuntimeReceipt(changed));
+  }
+});
+
+test('a glibc dependency cannot disguise itself as an inventoried musl file', () => {
+  const changed = receipt();
+  const loader = changed.schemaEngine.libraries.find(
+    (entry) => entry.name === 'ld-musl-x86_64.so.1',
+  );
+  changed.schemaEngine.libraries.push({ ...loader, name: 'libc.so.6' });
+  changed.schemaEngine.libraries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  assert.throws(() => assertMigrationRuntimeReceipt(changed));
+});
+
+test('foreign, partial, root-user and unsupported-kernel proofs cannot authorize scans', () => {
+  for (const mutate of [
+    (v) => {
+      v.imageId = `sha256:${'c'.repeat(64)}`;
+    },
+    (v) => {
+      v.schemaVersion = 2;
+    },
+    (v) => {
+      v.role = 'runtime';
+    },
+    (v) => {
+      v.architecture = 'arm64';
+    },
+    (v) => {
+      v.node = 'v24.21.0';
+    },
+    (v) => {
+      v.prisma = '7.9.0';
+    },
+    (v) => {
+      v.uid = 0;
+    },
+    (v) => {
+      v.lockSha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.native.profile = 'runtime';
+    },
+    (v) => {
+      v.native.uid = 0;
+    },
+    (v) => {
+      v.native.kernel = '6.11.99';
+    },
+    (v) => {
+      v.native.lockSha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.native.nativeClosure.pop();
+    },
+    (v) => {
+      v.native.nativeClosure[0].sha256 = 'c'.repeat(64);
+    },
+    (v) => {
+      v.native.nativeClosure.push({ path: '/lib/libc.so.6', sha256: 'c'.repeat(64) });
+    },
+    ...['schemaEngine', 'nativeClosure', 'fileIntegrity'].map((field) => (v) => {
+      v[field] = false;
+    }),
+    ...['crypto', 'tls', 'unicode', 'arabic', 'intl', 'packageInventory'].map((field) => (v) => {
+      v.native[field] = false;
+    }),
+  ]) {
+    const changed = proof();
+    mutate(changed);
+    assert.throws(() => assessMigrationScan(report(), imageId, changed));
+  }
+});
+
+function elf(interpreters = [nativeLock.nativeLoader]) {
+  const strings = interpreters.map((name) => Buffer.from(name + '\0'));
+  const tableSize = 56 * strings.length;
+  const bytes = Buffer.alloc(
+    64 + tableSize + strings.reduce((sum, value) => sum + value.length, 0),
+  );
+  bytes.write('7f454c46', 0, 'hex');
+  bytes[4] = 2;
+  bytes[5] = 1;
+  bytes[6] = 1;
+  bytes.writeUInt16LE(3, 16);
+  bytes.writeUInt16LE(62, 18);
+  bytes.writeUInt32LE(1, 20);
+  bytes.writeBigUInt64LE(64n, 32);
+  bytes.writeUInt16LE(64, 52);
+  bytes.writeUInt16LE(56, 54);
+  bytes.writeUInt16LE(strings.length, 56);
+  let position = 64 + tableSize;
+  for (const [index, value] of strings.entries()) {
+    const header = 64 + index * 56;
+    bytes.writeUInt32LE(3, header);
+    bytes.writeBigUInt64LE(BigInt(position), header + 8);
+    bytes.writeBigUInt64LE(BigInt(value.length), header + 32);
+    value.copy(bytes, position);
+    position += value.length;
+  }
+  return bytes;
+}
+
+test('ELF parser requires exactly the supported musl x64 interpreter', () => {
+  assert.doesNotThrow(() => assertSchemaEngineElf(elf(), nativeLock.nativeLoader));
+  for (const bytes of [
+    Buffer.alloc(20),
+    Buffer.alloc(120),
+    elf(['/lib64/ld-linux-x86-64.so.2']),
+    elf(['/lib/../lib/ld-musl-x86_64.so.1']),
+    elf([nativeLock.nativeLoader, nativeLock.nativeLoader]),
+    elf(['/lib/ld-musl\0-x86_64.so.1']),
+  ])
+    assert.throws(() => assertSchemaEngineElf(bytes, nativeLock.nativeLoader));
+  for (const mutate of [
+    (b) => {
+      b[4] = 1;
+    },
+    (b) => {
+      b[5] = 2;
+    },
+    (b) => {
+      b.writeUInt16LE(183, 18);
+    },
+    (b) => {
+      b.writeBigUInt64LE(0xffffffffffffffffn, 32);
+    },
+    (b) => {
+      b.writeUInt16LE(0, 54);
+    },
+    (b) => {
+      b.writeUInt16LE(0, 56);
+    },
+    (b) => {
+      b.writeUInt32LE(1, 64);
+    },
+    (b) => {
+      b.writeBigUInt64LE(BigInt(b.length), 72);
+    },
+    (b) => {
+      b.writeBigUInt64LE(0n, 96);
+    },
+    (b) => {
+      b[b.length - 1] = 1;
+    },
+  ]) {
+    const bytes = elf();
+    mutate(bytes);
+    assert.throws(() => assertSchemaEngineElf(bytes, nativeLock.nativeLoader));
+  }
+});
+
+function listing(prefix = '') {
+  return (
+    `${nativeLock.nativeLoader} (0x7000)\n` +
+    `libcrypto.so.3 => ${prefix}/usr/lib/libcrypto.so.3 (0x7100)\n` +
+    `libssl.so.3 => ${prefix}/usr/lib/libssl.so.3 (0x7200)\n` +
+    `libc.musl-x86_64.so.1 => ${nativeLock.nativeLoader} (0x7300)\n`
+  );
+}
+
+test('musl parser requires resolved, canonical and unique mappings', () => {
   assert.deepEqual(
-    parseNativeDependencyListing(
-      'linux-vdso.so.1 (0x00007ff)\n' +
-        'libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007aa)\n' +
-        '/lib64/ld-linux-x86-64.so.2 (0x00007bb)\n',
-    ),
-    [
-      { name: 'ld-linux-x86-64.so.2', path: '/lib64/ld-linux-x86-64.so.2' },
-      { name: 'libc.so.6', path: '/lib/x86_64-linux-gnu/libc.so.6' },
-    ],
+    parseNativeDependencyListing(listing()).map((entry) => entry.name),
+    ['ld-musl-x86_64.so.1', 'libc.musl-x86_64.so.1', 'libcrypto.so.3', 'libssl.so.3'],
   );
   for (const invalid of [
     '',
-    'linux-vdso.so.1 (0x00007ff)',
+    'linux-vdso.so.1 (0x7000)',
     'libssl.so.3 => not found',
-    'libc.so.6 => relative/libc.so.6 (0x00007aa)',
-    'unrecognized loader warning',
-    'libc.so.6 => /a/libc.so.6 (0x00007aa)\nlibc.so.6 => /b/libc.so.6 (0x00007bb)',
+    listing().replace('/usr/lib/libssl.so.3', 'relative/libssl.so.3'),
+    listing().replace('/usr/lib/libssl.so.3', '/usr/lib/../lib/libssl.so.3'),
+    listing() + 'libssl.so.3 => /usr/lib/libssl.so.3 (0x7400)\n',
+    listing() + 'unrecognized loader warning\n',
+    listing().replace(/^.+\n/, ''),
+    listing().replace(/^libc\.musl[^\n]+\n/m, ''),
+    listing().replace(nativeLock.nativeLoader, '/tmp/ld-musl-x86_64.so.1'),
+    listing() + 'libc.so.6 => /usr/lib/libc.so.6 (0x7500)\n',
   ])
     assert.throws(() => parseNativeDependencyListing(invalid));
 });
 
-test('native loader parser accepts only the known absolute interpreter alias', () => {
-  const target = '/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2';
+test('dependency closure rejects host fallback, escaping aliases and untracked libraries', () => {
+  const native = nativeInventory();
   assert.deepEqual(
-    parseNativeDependencyListing(`/lib64/ld-linux-x86-64.so.2 => ${target} (0x7aa)\n`),
-    [{ name: 'ld-linux-x86-64.so.2', path: target }],
+    parseNativeDependencies(listing('/rootfs'), '/rootfs', native, (file) => file),
+    receipt().schemaEngine.libraries,
   );
-  for (const alias of [
-    '/tmp/ld-linux-x86-64.so.2',
-    '/lib64/libc.so.6',
-    '/lib64/../lib64/ld-linux-x86-64.so.2',
-  ])
-    assert.throws(() => parseNativeDependencyListing(`${alias} => ${target} (0x7aa)\n`));
-});
-
-test('migration security refuses empty, wrong-image and absent OS evidence', () => {
-  assert.throws(() => assessMigrationScan({}, imageId));
-  assert.throws(() => assessMigrationScan({ ...report(), Results: [] }, imageId));
-  assert.throws(() => assessMigrationScan(report(), `sha256:${'c'.repeat(64)}`));
-  const absent = report();
-  delete absent.Metadata.OS;
-  assert.throws(() => assessMigrationScan(absent, imageId));
-  const wrongDistribution = report();
-  wrongDistribution.Metadata.OS.Name = '13.7';
-  assert.throws(() => assessMigrationScan(wrongDistribution, imageId, migrationProof()));
-});
-
-test('migration scan retains all findings but only counts secrets in retained evidence', () => {
-  const value = report();
-  value.Results[0].Vulnerabilities.push({
-    VulnerabilityID: 'CVE-2099-HIGH',
-    PkgName: 'libc6',
-    InstalledVersion: '2.36',
-    Severity: 'HIGH',
-  });
-  value.Results[0].Secrets.push({ Match: 'never include this value in retained evidence' });
-  const assessed = assessMigrationScan(value, imageId, migrationProof());
-  assert.equal(assessed.blocking.length, 1);
-  assert.equal(assessed.secretCount, 1);
-  assert.ok(!JSON.stringify(assessed).includes('never include'));
-  assert.deepEqual(assessMigrationScan(report(), imageId, migrationProof()), {
-    findings: [],
-    secretCount: 0,
-    blocking: [],
-    assessments: [],
-  });
-});
-
-test('original package copyright aliases retain an inventoried canonical target', () => {
-  const value = receipt();
-  const item = value.packages.find((entry) => entry.name === 'libstdc++6');
-  item.copyrightRealPath = '/usr/share/doc/gcc-12-base/copyright';
-  value.files = value.files.filter((entry) => entry.path !== item.copyrightPath);
-  assert.doesNotThrow(() =>
-    assertMigrationRuntimeReceipt(value, MIGRATION_RUNTIME_LOCK, MIGRATION_RUNTIME_LOCK_SHA256),
-  );
-});
-
-test('rootfs builder validates the committed package lock and refuses malformed controls', () => {
-  assert.doesNotThrow(() => validateRuntimeLock(MIGRATION_RUNTIME_LOCK));
-  assert.deepEqual(
-    parseControl(
-      'Package: libssl3\nVersion: 3.0.22-1~deb12u2\nArchitecture: amd64\n' +
-        'Description: original description\n continuation retained in original bytes\n',
-    ),
-    {
-      Package: 'libssl3',
-      Version: '3.0.22-1~deb12u2',
-      Architecture: 'amd64',
-      Description: 'original description',
-    },
-  );
-  assert.throws(() => parseControl('Package: libc6\nPackage: altered\n'));
-  assert.throws(() => parseControl('not a control field\n'));
-});
-
-test('rootfs native closure rejects host fallback, unresolved libraries and escaping symlinks', () => {
-  const output =
-    'linux-vdso.so.1 (0x7ff)\n' +
-    'libc.so.6 => /rootfs/lib/x86_64-linux-gnu/libc.so.6 (0x7aa)\n' +
-    '/lib64/ld-linux-x86-64.so.2 (0x7bb)\n';
-  const resolve = (value) => value;
-  assert.deepEqual(parseNativeDependencies(output, '/rootfs', resolve), [
-    { name: 'ld-linux-x86-64.so.2', path: '/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2' },
-    { name: 'libc.so.6', path: '/lib/x86_64-linux-gnu/libc.so.6' },
-  ]);
   for (const invalid of [
-    output.replace('/rootfs/lib/x86_64-linux-gnu/libc.so.6', '/lib/x86_64-linux-gnu/libc.so.6'),
-    'libssl.so.3 => not found',
-    'linux-vdso.so.1 (0x7ff)',
-    output + 'libc.so.6 => /rootfs/lib/x86_64-linux-gnu/libc.so.6 (0x7cc)\n',
+    listing(),
+    listing('/rootfs').replace('/rootfs/usr/lib/libssl.so.3', '/rootfs-host/usr/lib/libssl.so.3'),
+    listing('/rootfs').replace('/rootfs/usr/lib/libssl.so.3', '/rootfs/tmp/libssl.so.3'),
   ])
-    assert.throws(() => parseNativeDependencies(invalid, '/rootfs', resolve));
+    assert.throws(() => parseNativeDependencies(invalid, '/rootfs', native, (file) => file));
   assert.throws(() =>
-    parseNativeDependencies(output, '/rootfs', () => '/builder/lib/x86_64-linux-gnu/libc.so.6'),
+    parseNativeDependencies(listing('/rootfs'), '/rootfs', native, () => '/host/libcrypto.so.3'),
   );
+  const output = listing('/rootfs') + 'libz.so.1 => /rootfs/usr/lib/libz.so.1 (0x7600)\n';
+  const resolved = parseNativeDependencies(output, '/rootfs', native, (file) =>
+    file === '/rootfs/usr/lib/libz.so.1' ? '/rootfs/usr/lib/libz.so.1.4' : file,
+  );
+  assert.equal(resolved.find((entry) => entry.name === 'libz.so.1').path, '/usr/lib/libz.so.1.4');
 });
 
-test('package checksums inspect and read one regular file descriptor without following symlinks', (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'cw-migration-package-checksums-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const controlRoot = path.join(root, 'control');
-  const dataRoot = path.join(root, 'data');
-  mkdirSync(controlRoot);
-  mkdirSync(dataRoot);
-  const bytes = Buffer.from('original Debian package file\n');
-  const checksum = createHash('md5').update(bytes).digest('hex');
-  writeFileSync(path.join(dataRoot, 'original'), bytes);
-  const checksums = Buffer.from(`${checksum}  original\n`);
-  writeFileSync(path.join(controlRoot, 'md5sums'), checksums);
-  assert.deepEqual(packageFiles(controlRoot, dataRoot), checksums);
-
-  symlinkSync('original', path.join(dataRoot, 'link'));
-  writeFileSync(path.join(controlRoot, 'md5sums'), `${checksum}  link\n`);
-  assert.throws(() => packageFiles(controlRoot, dataRoot), { code: 'ELOOP' });
-
-  mkdirSync(path.join(dataRoot, 'directory'));
-  writeFileSync(path.join(controlRoot, 'md5sums'), `${checksum}  directory\n`);
-  assert.throws(() => packageFiles(controlRoot, dataRoot), /original regular file/);
-
-  writeFileSync(path.join(controlRoot, 'md5sums'), checksums);
-  writeFileSync(path.join(dataRoot, 'original'), 'modified package content');
-  assert.throws(() => packageFiles(controlRoot, dataRoot), /Extracted package checksum mismatch/);
-
-  writeFileSync(path.join(controlRoot, 'md5sums'), `${checksum} original\n`);
-  assert.throws(
-    () => packageFiles(controlRoot, dataRoot),
-    /Malformed original Debian checksum record/,
-  );
+test('migration scan refuses absent, stale, malformed or foreign OS evidence', () => {
+  for (const mutate of [
+    (v) => {
+      v.Results = [];
+    },
+    (v) => {
+      v.ArtifactType = 'filesystem';
+    },
+    (v) => {
+      v.Metadata.ImageID = `sha256:${'c'.repeat(64)}`;
+    },
+    (v) => {
+      delete v.Metadata.OS;
+    },
+    (v) => {
+      v.Metadata.OS.Family = 'debian';
+    },
+    (v) => {
+      v.Metadata.OS.Name = '3.24.4';
+    },
+    (v) => {
+      v.Results[0].Secrets = {};
+    },
+  ]) {
+    const changed = report();
+    mutate(changed);
+    assert.throws(() => assessMigrationScan(changed, imageId, proof()));
+  }
+  assert.throws(() => assessMigrationScan({}, imageId));
+  assert.throws(() => assessMigrationScan(report(), imageId, null));
 });

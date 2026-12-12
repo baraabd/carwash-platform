@@ -55,15 +55,14 @@ test('F009 VEX is single-CVE, package-and-architecture scoped and justified', ()
   assert.match(statement.impact_statement, /amd64/);
 });
 
-test('F009 keeps UNKNOWN blocking and verifies amd64 before applying the reviewed VEX', () => {
+test('F009 keeps UNKNOWN blocking and retires historical runtime VEX after replacing glibc', () => {
   assert.match(policy, /\['HIGH', 'CRITICAL', 'UNKNOWN'\]\.includes\(v\.Severity\)/);
   assert.doesNotMatch(imageRunner, /ignore-unfixed|\.trivyignore/);
   const architectureGuard = imageRunner.indexOf(
     "assert.equal(\n          architecture,\n          'amd64'",
   );
-  const vexUse = imageRunner.indexOf("'--vex'");
   assert.ok(architectureGuard >= 0, 'Missing amd64 applicability guard');
-  assert.ok(vexUse > architectureGuard, 'VEX must not be applied before architecture verification');
+  assert.doesNotMatch(imageRunner, /'--vex'/);
   assert.match(
     imageRunner,
     /Unreviewed HIGH\/CRITICAL\/UNKNOWN vulnerability must remain blocking/,
@@ -79,17 +78,25 @@ test('F009 Redis ACL acceptance distinguishes a generated machine credential fro
   assert.doesNotMatch(identityAcceptance, /passwords\.redis/);
 });
 
-test('F009 runtime removes system OpenSSL instead of suppressing fixable OpenSSL CVEs', () => {
-  assert.match(toolLock.runtime.image, /distroless\/base-nossl-debian13@sha256:[a-f0-9]{64}$/);
-  assert.equal(toolLock.runtime.sourceTag, 'gcr.io/distroless/base-nossl-debian13:nonroot');
-  assert.doesNotMatch(toolLock.runtime.image, /\/cc-debian13/);
-  assert.match(
-    rootDockerfile,
-    /COPY --from=native_libraries \/usr\/lib\/x86_64-linux-gnu\/libstdc\+\+\.so\.6/,
+test('F009 runtime replaces glibc with a pinned minimal musl rootfs and does not suppress vulnerabilities', () => {
+  const nativeLock = JSON.parse(
+    readFileSync(new URL('../../scripts/ci/native-runtime.lock.json', import.meta.url), 'utf8'),
   );
-  assert.match(
+  assert.equal(toolLock.runtime.image, `docker.io/library/node@${nativeLock.source.indexDigest}`);
+  assert.equal(toolLock.nativeLibraries.image, toolLock.runtime.image);
+  assert.equal(nativeLock.node.version, '24.24.0');
+  assert.ok(nativeLock.profiles.runtime.packages.includes('musl'));
+  assert.ok(
+    !nativeLock.profiles.runtime.packages.some((name) =>
+      /glibc|libc6|gcompat|libssl|libcrypto|busybox|apk-tools/.test(name),
+    ),
+  );
+  assert.match(rootDockerfile, /^FROM scratch AS runner$/m);
+  assert.match(rootDockerfile, /COPY --from=native_rootfs \/runtime-rootfs \//);
+  assert.match(rootDockerfile, /native-rootfs\.mjs.*native-runtime\.lock\.json/);
+  assert.doesNotMatch(
     rootDockerfile,
-    /COPY --from=native_libraries \/usr\/lib\/x86_64-linux-gnu\/libgcc_s\.so\.1/,
+    /distroless|gcompat|COPY --from=builder \/usr\/local\/bin\/node/,
   );
   assert.doesNotMatch(rootDockerfile, /ignore-unfixed|trivyignore/);
 });

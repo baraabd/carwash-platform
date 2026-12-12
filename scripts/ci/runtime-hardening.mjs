@@ -1,100 +1,213 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import {
+  assertNativeReceipt,
+  nativePackagePurl,
+  nativeRootfsProbeSource,
+  readNativeLock,
+} from './native-rootfs.mjs';
 
-// Resolved from the official distroless registry and checked against its layer
-// digests. This refresh includes Debian's ca-certificates 20250419+deb13u1.
-export const HARDENED_RUNTIME_IMAGE =
-  'gcr.io/distroless/base-nossl-debian13@sha256:89815d620ac01d8de13cdaf04d19ed874447ca2296d4985b14b818f6e5e47854';
-export const HARDENED_NATIVE_IMAGE =
-  'gcr.io/distroless/cc-debian13@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2';
-export const GLIBC_PURL = 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7';
-export const GLIBC_METADATA_SHA256 = Object.freeze({
-  record: '77d08ed11ba8db4ea027adfdaf1b84a64a3d233d065fd839ce0ec7b0f4d99bc1',
-  md5sums: '8a91f27df9121bec724110bf9e5c25268514bc6df2d95c058e469ca97522f287',
-});
-export const REMOVED_CONVERTERS = Object.freeze([
-  'UHC.so',
-  'ISO-2022-CN-EXT.so',
-  'IBM1390.so',
-  'IBM1399.so',
-]);
-export const REMOVED_CONVERTER_CVES = Object.freeze([
-  'CVE-2026-121757',
-  'CVE-2026-121758',
-  'CVE-2026-124024',
-]);
-export const REMOVED_CONVERTER_PATHS = Object.freeze(
-  ['/usr/lib/x86_64-linux-gnu/gconv', '/lib/x86_64-linux-gnu/gconv'].flatMap((directory) =>
-    REMOVED_CONVERTERS.map((name) => `${directory}/${name}`),
-  ),
+const { lock, sha256: lockSha256 } = readNativeLock();
+
+// Node and its native package donor are the same reviewed official artifact.
+// The final image is assembled from scratch; this is not its final rootfs.
+export const HARDENED_RUNTIME_IMAGE = `docker.io/library/node@${lock.source.indexDigest}`;
+export const HARDENED_NATIVE_IMAGE = HARDENED_RUNTIME_IMAGE;
+export const NATIVE_NODE_VERSION = `v${lock.node.version}`;
+export const NATIVE_LOCK_SHA256 = lockSha256;
+export const MINIMUM_NATIVE_KERNEL = '6.12';
+export const NATIVE_NODE_CLOSURE_PATHS = Object.freeze(
+  [
+    lock.node.path,
+    lock.nativeLoader,
+    '/usr/lib/libgcc_s.so.1',
+    path.posix.resolve(
+      '/usr/lib',
+      lock.symlinks.find((entry) => entry.path === '/usr/lib/libstdc++.so.6').target,
+    ),
+  ].sort(),
 );
 
-// Build-time removal executes the exact pinned Node binary after its ABI
-// libraries have been copied. No shell or package manager enters the runtime.
-// Package records, checksums and licences remain intact for a truthful SBOM.
-export const REMOVE_LEGACY_CONVERTERS =
-  `const fs=require('node:fs');for(const name of ${JSON.stringify(REMOVED_CONVERTERS)})` +
-  `{const file='/usr/lib/x86_64-linux-gnu/gconv/'+name;` +
-  `if(!fs.lstatSync(file).isFile())throw Error('UNEXPECTED_CONVERTER_FILE');fs.unlinkSync(file);}`;
-export const REMOVE_LEGACY_CONVERTERS_DOCKER = `USER 0\nRUN ${JSON.stringify(['/usr/local/bin/node', '-e', REMOVE_LEGACY_CONVERTERS])}`;
-
-// Runs inside the final immutable image, before the unfiltered scanner is
-// evaluated. UTF-8, Arabic and ICU remain functional after removing these
-// unused system iconv converters. Neither package metadata nor findings vanish.
-export const LEGACY_CONVERTER_RUNTIME_PROBE = String.raw`
-  const converterPaths = ${JSON.stringify(REMOVED_CONVERTER_PATHS)};
-  for (const file of converterPaths) {
-    assert.equal(fs.existsSync(file), false, 'LEGACY_CONVERTER_PRESENT: ' + file);
-    assert.throws(() => fs.lstatSync(file), { code: 'ENOENT' });
-  }
-  const libcRecord = fs.readFileSync('/var/lib/dpkg/status.d/libc6');
-  const libcChecksums = fs.readFileSync('/var/lib/dpkg/status.d/libc6.md5sums');
-  assert.equal(crypto.createHash('sha256').update(libcRecord).digest('hex'), '${GLIBC_METADATA_SHA256.record}');
-  assert.equal(crypto.createHash('sha256').update(libcChecksums).digest('hex'), '${GLIBC_METADATA_SHA256.md5sums}');
-  assert.ok(fs.readFileSync('/usr/share/doc/libc6/copyright').length > 0);
-  for (const name of ${JSON.stringify(REMOVED_CONVERTERS)})
-    assert.ok(libcChecksums.toString().includes('usr/lib/x86_64-linux-gnu/gconv/' + name));
-  const unicodeSample = 'غسيل سيارات WashGo — العربية ١٢٣';
-  assert.equal(Buffer.from(unicodeSample, 'utf8').toString('utf8'), unicodeSample);
-  assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(unicodeSample)), unicodeSample);
-  assert.throws(() => new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.of(0xc0, 0xaf)));
-  assert.equal(new Intl.NumberFormat('ar', { useGrouping: false, numberingSystem: 'arab' }).format(123), '١٢٣');
-  const dateParts = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date('2026-11-22T12:00:00.000Z'));
-  assert.equal(dateParts.find(part => part.type === 'year').value, '2026');
-  assert.equal(dateParts.find(part => part.type === 'month').value, '11');
-  assert.equal(dateParts.find(part => part.type === 'day').value, '22');
-  const legacyConverters = {
-    schemaVersion: 1, architecture: process.arch === 'x64' ? 'amd64' : process.arch,
-    packagePurl: '${GLIBC_PURL}',
-    packageRecordSha256: crypto.createHash('sha256').update(libcRecord).digest('hex'),
-    packageChecksumsSha256: crypto.createHash('sha256').update(libcChecksums).digest('hex'),
-    absentPaths: converterPaths, unicode: true, arabic: true, intl: true, originalPackageMetadata: true,
-  };
-`;
-
-/** A missing proof, another image, or a changed package cannot activate VEX. */
-export function assertLegacyConverterEvidence(evidence, imageId) {
-  assert.match(imageId ?? '', /^sha256:[a-f0-9]{64}$/);
-  assert.equal(evidence?.imageId, imageId, 'Hardening proof must name the scanned image');
-  assert.equal(evidence?.runtimeImage, HARDENED_RUNTIME_IMAGE);
-  assert.equal(evidence?.schemaVersion, 1);
-  assert.equal(evidence?.architecture, 'amd64');
-  assert.equal(evidence?.packagePurl, GLIBC_PURL);
-  assert.equal(evidence?.packageRecordSha256, GLIBC_METADATA_SHA256.record);
-  assert.equal(evidence?.packageChecksumsSha256, GLIBC_METADATA_SHA256.md5sums);
-  assert.deepEqual(evidence?.absentPaths, [...REMOVED_CONVERTER_PATHS]);
-  for (const field of ['unicode', 'arabic', 'intl', 'originalPackageMetadata'])
-    assert.equal(evidence?.[field], true, `Missing hardening proof: ${field}`);
+// Node 24.24's documented musl x64 support requires Linux >= 6.12. A working
+// process on an older kernel does not satisfy this supported-platform gate.
+export function assertNativeKernel(release, platform, architecture) {
+  assert.equal(platform, 'linux');
+  assert.equal(architecture, 'amd64');
+  assert.equal(typeof release, 'string');
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+._][a-zA-Z0-9._+-]*)?$/.exec(release);
+  assert.ok(match, 'Missing or malformed Linux kernel evidence');
+  assert.equal(match[0], release, 'Malformed Linux kernel evidence');
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  assert.ok([major, minor, Number(match[3])].every(Number.isSafeInteger));
+  assert.ok(major > 6 || (major === 6 && minor >= 12), 'Node musl requires Linux >= 6.12');
 }
 
-export function assertHardenedRuntimeSbom(sbom) {
+/** Exact hashes for the libraries actually loaded, including the Node ELF. */
+export function assertNativeClosure(closure, receipt, additionalNative = []) {
+  assert.ok(Array.isArray(closure), 'Missing actual native dependency closure');
+  const files = new Map(receipt.files.map((file) => [file.path, file]));
+  const expected = NATIVE_NODE_CLOSURE_PATHS.map((file) => {
+    assert.ok(files.has(file), `Native closure file absent from receipt: ${file}`);
+    return { path: file, sha256: files.get(file).sha256 };
+  });
+  for (const extra of additionalNative) {
+    assert.match(extra.path ?? '', /^\/app\/node_modules\/.+\/argon2\.musl\.node$/);
+    assert.match(extra.sha256 ?? '', /^[a-f0-9]{64}$/);
+    expected.push({ path: extra.path, sha256: extra.sha256 });
+  }
+  expected.sort((a, b) => a.path.localeCompare(b.path, 'en'));
+  assert.deepEqual(closure, expected, 'Loaded native objects differ from the pinned closure');
+}
+
+// Serialised into an isolated final-image process. It never writes a diagnostic
+// report (which could contain environment data); only selected safe fields leave
+// the container. Every actual loaded object must belong to the exact closure.
+function inspectNativeClosure(expectedPaths, additionalNative, loaderPath, load) {
+  const assert = load('node:assert/strict');
+  const fs = load('node:fs');
+  const crypto = load('node:crypto');
+  const report = process.report.getReport();
+  assert.equal(report.header.glibcVersionRuntime, undefined, 'Unexpected glibc runtime');
+  assert.equal(report.header.glibcVersionCompiler, undefined, 'Unexpected glibc build');
+  assert.ok(Array.isArray(report.sharedObjects));
+  const shared = report.sharedObjects.filter((file) => file !== 'linux-vdso.so.1');
+  for (const file of shared) assert.ok(file.startsWith('/'), 'Unresolved native object');
+  const actualPaths = [
+    ...new Set([process.execPath, ...shared].map((file) => fs.realpathSync(file))),
+  ].sort();
+  const allowed = [...expectedPaths, ...additionalNative.map((file) => file.path)].sort();
+  assert.deepEqual(actualPaths, allowed, 'Unexpected or missing loaded native object');
+  const executable = fs.readFileSync(process.execPath);
+  assert.equal(executable.subarray(0, 4).toString('hex'), '7f454c46');
+  assert.equal(executable[4], 2, 'Expected ELF64');
+  assert.equal(executable[5], 1, 'Expected little-endian ELF');
+  assert.equal(executable.readUInt16LE(18), 62, 'Expected x86-64 ELF');
+  const table = Number(executable.readBigUInt64LE(32));
+  const width = executable.readUInt16LE(54);
+  const count = executable.readUInt16LE(56);
+  assert.ok(
+    Number.isSafeInteger(table) && width >= 56 && table + width * count <= executable.length,
+  );
+  const interpreters = [];
+  for (let index = 0; index < count; index++) {
+    const header = table + width * index;
+    if (executable.readUInt32LE(header) !== 3) continue;
+    const offset = Number(executable.readBigUInt64LE(header + 8));
+    const length = Number(executable.readBigUInt64LE(header + 32));
+    assert.ok(
+      Number.isSafeInteger(offset) &&
+        Number.isSafeInteger(length) &&
+        length > 1 &&
+        offset + length <= executable.length,
+    );
+    const interpreter = executable.subarray(offset, offset + length);
+    assert.equal(interpreter[interpreter.length - 1], 0);
+    interpreters.push(interpreter.subarray(0, -1).toString('utf8'));
+  }
+  assert.deepEqual(interpreters, [loaderPath], 'Node must execute through the pinned musl loader');
+  return actualPaths
+    .map((file) => ({
+      path: file,
+      sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path, 'en'));
+}
+
+export function nativeClosureProbeSource(additionalNativeExpression = '[]') {
+  return `(${inspectNativeClosure.toString()})(${JSON.stringify(NATIVE_NODE_CLOSURE_PATHS)}, ${additionalNativeExpression}, ${JSON.stringify(lock.nativeLoader)}, require)`;
+}
+
+/** Common Node/musl proof, also used by the separately built migration image. */
+export function nativeRuntimeProbeSource(profile = 'runtime') {
+  assert.ok(['runtime', 'migration'].includes(profile));
+  return String.raw`(() => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const crypto = require('node:crypto');
+    const receipt = ${nativeRootfsProbeSource(profile)};
+    assert.equal(process.version, ${JSON.stringify(NATIVE_NODE_VERSION)});
+    assert.equal(process.execPath, ${JSON.stringify(lock.node.path)});
+    assert.equal(process.getuid(), 1000);
+    const architecture = process.arch === 'x64' ? 'amd64' : process.arch;
+    const kernel = require('node:os').release();
+    (${assertNativeKernel.toString()})(kernel, process.platform, architecture);
+    require('node:tls').createSecureContext({ ca: fs.readFileSync(${JSON.stringify(lock.caBundlePath)}) });
+    const keys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const input = Buffer.from('native-runtime-check');
+    const signature = crypto.sign('sha256', input, keys.privateKey);
+    assert.equal(crypto.verify('sha256', input, keys.publicKey, signature), true);
+    assert.equal(crypto.verify('sha256', Buffer.from('different-fixture'), keys.publicKey, signature), false);
+    const unicodeSample = 'غسيل سيارات WashGo — العربية ١٢٣';
+    assert.equal(Buffer.from(unicodeSample, 'utf8').toString('utf8'), unicodeSample);
+    assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(unicodeSample)), unicodeSample);
+    assert.throws(() => new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.of(0xc0, 0xaf)));
+    assert.equal(new Intl.NumberFormat('ar', { useGrouping: false, numberingSystem: 'arab' }).format(123), '١٢٣');
+    const parts = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date('2026-11-22T12:00:00.000Z'));
+    assert.equal(parts.find((part) => part.type === 'year').value, '2026');
+    assert.equal(parts.find((part) => part.type === 'month').value, '11');
+    assert.equal(parts.find((part) => part.type === 'day').value, '22');
+    return {
+      schemaVersion: 1, profile: ${JSON.stringify(profile)}, receipt,
+      lockSha256: ${JSON.stringify(lockSha256)}, node: process.version,
+      openssl: process.versions.openssl, uid: process.getuid(), platform: process.platform,
+      architecture, kernel, crypto: true, tls: true, unicode: true, arabic: true, intl: true,
+      packageInventory: true, nativeClosure: ${nativeClosureProbeSource()},
+    };
+  })()`;
+}
+
+/** A missing proof, changed lock, different image or incomplete closure fails. */
+export function assertNativeRuntimeProof(proof, imageId, profile = 'runtime') {
+  assert.match(imageId ?? '', /^sha256:[a-f0-9]{64}$/);
+  assert.equal(proof?.imageId, imageId, 'Native proof must name the scanned immutable image');
+  assert.equal(proof?.schemaVersion, 1);
+  assert.equal(proof?.profile, profile);
+  assert.equal(proof?.lockSha256, lockSha256);
+  assert.equal(proof?.node, NATIVE_NODE_VERSION);
+  assert.equal(proof?.uid, 1000);
+  assertNativeKernel(proof?.kernel, proof?.platform, proof?.architecture);
+  assert.match(proof?.openssl ?? '', /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/);
+  assertNativeReceipt(proof?.receipt, lock, lockSha256);
+  assert.equal(proof.receipt.profile, profile);
+  for (const field of ['crypto', 'tls', 'unicode', 'arabic', 'intl', 'packageInventory'])
+    assert.equal(proof?.[field], true, `Missing native runtime proof: ${field}`);
+  assertNativeClosure(proof.nativeClosure, proof.receipt);
+  return proof;
+}
+
+/** Require every real OS package, with no scanner-hidden or foreign inventory. */
+export function assertHardenedRuntimeSbom(sbom, profile = 'runtime') {
   assert.equal(sbom?.bomFormat, 'CycloneDX');
   assert.ok(Array.isArray(sbom.components));
-  const libc = sbom.components.filter((component) => component.name === 'libc6');
-  assert.equal(libc.length, 1, 'Original libc6 inventory must remain visible');
-  assert.equal(libc[0].version, '2.41-12+deb13u4');
-  assert.equal(libc[0].purl, GLIBC_PURL);
-  const certificates = sbom.components.filter((component) => component.name === 'ca-certificates');
-  assert.equal(certificates.length, 1, 'Missing CA certificate package inventory');
-  assert.equal(certificates[0].version, '20250419+deb13u1');
-  return { libc: libc[0].purl, caCertificates: certificates[0].version };
+  assert.ok(['runtime', 'migration'].includes(profile));
+  const expected = lock.profiles[profile].packages.map((name) => {
+    const entry = lock.packages.find((pkg) => pkg.name === name);
+    return {
+      name,
+      version: entry.version,
+      purl: nativePackagePurl(entry, lock),
+    };
+  });
+  const actualOs = sbom.components.filter((component) =>
+    /^pkg:(?:apk|deb|rpm)\//.test(component.purl ?? ''),
+  );
+  assert.equal(actualOs.length, expected.length, 'Unexpected or missing OS package inventory');
+  for (const component of expected) {
+    const found = sbom.components.filter((entry) => entry.name === component.name);
+    assert.equal(found.length, 1, `Missing or duplicated native SBOM package: ${component.name}`);
+    assert.equal(
+      found[0].version,
+      component.version,
+      `Wrong native package version: ${component.name}`,
+    );
+    assert.equal(found[0].purl, component.purl, `Wrong native package identity: ${component.name}`);
+  }
+  assert.ok(
+    !sbom.components.some((entry) =>
+      /^(?:glibc|libc6|gcompat|libc6-compat|busybox|apk-tools)$/.test(entry.name ?? ''),
+    ),
+    'glibc, compatibility loaders and build tools must be absent',
+  );
+  return expected;
 }

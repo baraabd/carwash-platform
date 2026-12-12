@@ -152,7 +152,7 @@ test('acceptance selectors include new runtime DB owners while broker slice and 
   );
   assert.equal(SERVICES.length, 19);
   assert.deepEqual(BROKER_SERVICES, ['catalog', 'communications', 'reporting']);
-  assert.equal(IMAGES.node, 'node:24.21.0-bookworm-slim');
+  assert.equal(IMAGES.node, 'node:24.24.0-alpine3.25');
 });
 
 test('acceptance context consumes an active lane allocation without releasing peers or inventing DB provisioning', async () => {

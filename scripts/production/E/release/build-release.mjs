@@ -26,8 +26,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inventory, ROOT } from '../../../ci/policy.mjs';
 import { command } from '../../../ci/runtime.mjs';
-import { officialImagePullCandidates } from '../../../lib/image-references.mjs';
+import {
+  officialImagePullCandidates,
+  pullImageWithMirrors,
+} from '../../../lib/image-references.mjs';
 import { pullRehearsalImage } from './rehearsal-image.mjs';
+import { readRegistryField } from './registry-read.mjs';
 import { configDigest } from './configuration.mjs';
 import { assertExactSource, assertSameSource } from './source-provenance.mjs';
 import { MIGRATION_RUNTIME_LOCK_PATH, assertMigrationRuntimeLock } from './migration-runtime.mjs';
@@ -107,8 +111,8 @@ async function resolveNodeBase(source) {
     const digest = JSON.parse(result.stdout).digest;
     assert.match(digest, /^sha256:[0-9a-f]{64}$/);
     const repository = candidate.replace(/:[^:/]+$/, '');
-    // Recorded canonically so parts that pulled through different mirrors agree;
-    // the build pulls through the mirror that answered (same content digest).
+    // Record one canonical identity across mirrors. Layer acquisition below
+    // selects a verified pull source that preserves this exact digest.
     return {
       tag,
       reference: canonicalOfficialReference(tag, digest),
@@ -118,42 +122,59 @@ async function resolveNodeBase(source) {
   throw new Error(`Cannot resolve ${tag} to a digest:\n${failures.join('\n')}`);
 }
 
-/** Resolve only the locked migration donor digest, retaining official mirror fallback. */
-async function resolveMigrationNodeBase(lock) {
-  assertMigrationRuntimeLock(lock);
-  const { digest } = parseDigestReference(lock.nodeImage);
-  const failures = [];
-  for (const candidate of officialImagePullCandidates(`node@${digest}`)) {
-    const result = await command(
-      'docker',
-      ['buildx', 'imagetools', 'inspect', candidate, '--format', '{{json .Manifest}}'],
-      { capture: true, timeoutMs: 300_000 },
-    );
-    if (result.code !== 0) {
-      failures.push(`${candidate}: ${result.stderr.slice(-300)}`);
-      continue;
-    }
-    assert.equal(JSON.parse(result.stdout).digest, digest, 'Migration donor digest changed');
-    return { reference: lock.nodeImage, pullReference: candidate };
+function immutableBuildReference(base, label, reference = base?.reference) {
+  assert.ok(parseDigestReference(reference), `${label} canonical input must be immutable`);
+  assert.equal(base?.reference, reference, `${label} source identity differs from its lock`);
+  assert.ok(
+    parseDigestReference(base.pullReference) ||
+      /^node@sha256:[a-f0-9]{64}$/.test(base.pullReference ?? ''),
+    `${label} build input must be immutable`,
+  );
+  assert.equal(
+    base.pullReference.split('@')[1],
+    reference.split('@')[1],
+    `${label} mirror must preserve the locked digest`,
+  );
+  const allowed = new Set(officialImagePullCandidates(reference));
+  if (reference.startsWith('docker.io/library/'))
+    allowed.add(reference.slice('docker.io/library/'.length));
+  assert.ok(allowed.has(base.pullReference), `${label} pull source is not an allowed mirror`);
+  return base.pullReference;
+}
+
+async function acquireLockedBase(
+  reference,
+  dockerCommand = (argv, options) => command('docker', argv, options),
+) {
+  assert.ok(parseDigestReference(reference), 'Locked base must be an immutable canonical image');
+  const pulled = await pullImageWithMirrors(reference, dockerCommand, {
+    capture: true,
+    tagCanonical: false,
+    timeoutMs: 900_000,
+  });
+  const base = { reference, pullReference: pulled.pullReference };
+  immutableBuildReference(base, 'Acquired base');
+  return base;
+}
+
+/** Acquire each locked donor once, preserving distinct source roles and exact content. */
+export async function acquireRuntimeBases(toolLock, dockerCommand) {
+  const acquired = new Map();
+  const bases = {};
+  for (const name of ['runtime', 'nativeLibraries']) {
+    const reference = toolLock?.[name]?.image;
+    if (!acquired.has(reference))
+      acquired.set(reference, await acquireLockedBase(reference, dockerCommand));
+    bases[name] = { ...acquired.get(reference) };
   }
-  throw new Error(`Cannot resolve locked migration donor:\n${failures.join('\n')}`);
+  return bases;
 }
 
-function unwrapPlatform(value) {
-  if (value && typeof value === 'object' && PLATFORM in value) return value[PLATFORM];
-  return value;
-}
-
-async function inspect(reference, field) {
-  const output = await docker([
-    'buildx',
-    'imagetools',
-    'inspect',
-    reference,
-    '--format',
-    `{{json .${field}}}`,
-  ]);
-  return unwrapPlatform(JSON.parse(output));
+/** Migration uses its own lock; an identical, verified donor can be reused. */
+async function resolveMigrationNodeBase(lock, runtimeBases) {
+  assertMigrationRuntimeLock(lock);
+  const acquired = Object.values(runtimeBases).find((base) => base.reference === lock.nodeImage);
+  return acquired ? { ...acquired } : acquireLockedBase(lock.nodeImage);
 }
 
 function sha256(text) {
@@ -161,8 +182,8 @@ function sha256(text) {
 }
 
 /** Attestation evidence pulled back FROM THE REGISTRY, not from the local build. */
-export async function registryAttestations(reference) {
-  const index = await inspect(reference, 'Manifest');
+export async function registryAttestations(reference, options) {
+  const index = await readRegistryField(reference, 'Manifest', options);
   const manifests = index?.manifests ?? [];
   const attestationManifests = manifests.filter(
     (m) => m.annotations?.['vnd.docker.reference.type'] === 'attestation-manifest',
@@ -170,9 +191,9 @@ export async function registryAttestations(reference) {
   const platforms = manifests
     .filter((m) => m.platform && m.platform.os !== 'unknown')
     .map((m) => `${m.platform.os}/${m.platform.architecture}`);
-  const sbom = await inspect(reference, 'SBOM');
-  const provenance = await inspect(reference, 'Provenance');
-  const image = await inspect(reference, 'Image');
+  const sbom = await readRegistryField(reference, 'SBOM', options);
+  const provenance = await readRegistryField(reference, 'Provenance', options);
+  const image = await readRegistryField(reference, 'Image', options);
   return {
     indexDigest: index?.digest ?? null,
     platforms,
@@ -184,29 +205,30 @@ export async function registryAttestations(reference) {
 }
 
 /** Each image role receives only its own immutable runtime inputs. */
-export function imageBuildArguments({ target, role, nodeBase, migrationBase, toolLock }) {
+export function imageBuildArguments({
+  target,
+  role,
+  nodeBase,
+  migrationBase,
+  runtimeBases,
+  toolLock,
+}) {
   assert.ok(['runtime', 'migration'].includes(role));
   const node = role === 'migration' ? migrationBase : nodeBase;
-  assert.ok(
-    parseDigestReference(node?.pullReference) ||
-      /^node@sha256:[a-f0-9]{64}$/.test(node?.pullReference ?? ''),
-    'Node build input must be immutable',
-  );
-  assert.ok(parseDigestReference(node.reference), 'Canonical Node input must be immutable');
-  assert.equal(
-    node.pullReference.split('@')[1],
-    node.reference.split('@')[1],
-    'Node mirror must preserve the locked digest',
-  );
-  const buildArgs = ['--build-arg', `NODE_IMAGE=${node.pullReference}`];
+  const buildArgs = ['--build-arg', `NODE_IMAGE=${immutableBuildReference(node, 'Node')}`];
   if (role === 'runtime') {
-    assert.ok(parseDigestReference(toolLock.runtime.image), 'Runtime input must be immutable');
-    assert.ok(
-      parseDigestReference(toolLock.nativeLibraries.image),
-      'Native input must be immutable',
+    const runtime = immutableBuildReference(
+      runtimeBases?.runtime,
+      'Runtime',
+      toolLock.runtime.image,
     );
-    buildArgs.push('--build-arg', `RUNTIME_IMAGE=${toolLock.runtime.image}`);
-    buildArgs.push('--build-arg', `NATIVE_RUNTIME_IMAGE=${toolLock.nativeLibraries.image}`);
+    const native = immutableBuildReference(
+      runtimeBases?.nativeLibraries,
+      'Native',
+      toolLock.nativeLibraries.image,
+    );
+    buildArgs.push('--build-arg', `RUNTIME_IMAGE=${runtime}`);
+    buildArgs.push('--build-arg', `NATIVE_RUNTIME_IMAGE=${native}`);
   } else {
     assert.match(target.id, /^[a-z][a-z0-9-]*$/);
     buildArgs.push('--build-arg', `SERVICE=${target.id}`);
@@ -221,6 +243,7 @@ async function buildOne({
   source,
   nodeBase,
   migrationBase,
+  runtimeBases,
   toolLock,
   out,
   work,
@@ -229,7 +252,14 @@ async function buildOne({
   const dockerfile =
     role === 'migration' ? 'infra/release/Dockerfile.migrate' : `${target.path}/Dockerfile`;
   const metadataFile = path.join(work, `${target.id}-${role}.metadata.json`);
-  const buildArgs = imageBuildArguments({ target, role, nodeBase, migrationBase, toolLock });
+  const buildArgs = imageBuildArguments({
+    target,
+    role,
+    nodeBase,
+    migrationBase,
+    runtimeBases,
+    toolLock,
+  });
   const epoch = String(Math.floor(Date.parse(source.committedAt) / 1000));
   await docker(
     [
@@ -322,12 +352,21 @@ async function build(options) {
   const target = inventory().targets.find((t) => t.id === id);
   assert.ok(target, `Unknown catalog target ${id}`);
   const toolLock = JSON.parse(gitAt(ROOT, 'show', `${source.sha}:scripts/ci/tools.lock.json`));
-  const nodeBase = await resolveNodeBase(source);
+  const resolvedNode = await resolveNodeBase(source);
+  assert.equal(
+    resolvedNode.reference,
+    toolLock.runtime.image,
+    'Node builder must match the reviewed native donor digest',
+  );
+  const runtimeBases = await acquireRuntimeBases(toolLock);
+  const nodeBase = { ...resolvedNode, pullReference: runtimeBases.runtime.pullReference };
   const migrationLock = assertMigrationRuntimeLock(
     JSON.parse(gitAt(ROOT, 'show', `${source.sha}:${MIGRATION_RUNTIME_LOCK_PATH}`)),
   );
   const needsMigration = target.kind === 'service' && Boolean(target.database);
-  const migrationBase = needsMigration ? await resolveMigrationNodeBase(migrationLock) : undefined;
+  const migrationBase = needsMigration
+    ? await resolveMigrationNodeBase(migrationLock, runtimeBases)
+    : undefined;
   mkdirSync(out, { recursive: true });
   const work = mkdtempSync(path.join(tmpdir(), 'cw-release-'));
   try {
@@ -343,6 +382,7 @@ async function build(options) {
           source,
           nodeBase,
           migrationBase,
+          runtimeBases,
           toolLock,
           out,
           work,
@@ -361,6 +401,8 @@ async function build(options) {
       },
       baseImagePulledFrom: {
         node: nodeBase.pullReference,
+        runtime: runtimeBases.runtime.pullReference,
+        nativeLibraries: runtimeBases.nativeLibraries.pullReference,
         ...(migrationBase ? { migrationNode: migrationBase.pullReference } : {}),
       },
       artifacts,

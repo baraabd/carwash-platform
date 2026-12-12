@@ -1,6 +1,6 @@
 import type { OwnerContract } from '../common/route';
-import { parseRevision } from '../common/protocol';
-import { closed, uuid } from '../common/wire';
+import { parseIdempotencyKey, parseRevision } from '../common/protocol';
+import { closed, ContractViolation, oneOf, uuid } from '../common/wire';
 
 /** Booking owns the hold facade and the financial-source decision, never client payment claims. */
 export const BOOKING_V1 = {
@@ -20,6 +20,12 @@ export const BOOKING_V1 = {
       method: 'GET',
       path: '/bookings/by-request/:idempotencyKey',
       access: 'principal',
+    },
+    abandonCreateRequest: {
+      method: 'POST',
+      path: '/bookings/by-request/:idempotencyKey/abandon',
+      access: 'principal',
+      idempotent: true,
     },
     createHold: { method: 'POST', path: '/booking-holds', access: 'principal', idempotent: true },
     getHold: { method: 'GET', path: '/booking-holds/:holdId', access: 'principal' },
@@ -46,8 +52,33 @@ export const BOOKING_V1 = {
     'SUBSCRIPTION_COVERAGE_UNSUPPORTED',
     'ENTITLEMENT_REJECTED',
     'SUBSCRIPTION_RESCHEDULE_UNAVAILABLE',
+    'BOOKING_REQUEST_ABANDONED',
   ],
 } as const satisfies OwnerContract;
+
+/**
+ * Recovery retires only an unbound create key. BOUND means the existing booking
+ * must be read; it never claims cancellation, failure or a payment outcome.
+ * The Idempotency-Key header must equal the target key. No personal data is sent.
+ */
+export type AbandonBookingResultV1 =
+  | { readonly requestKey: string; readonly outcome: 'ABANDONED'; readonly bookingId: null }
+  | { readonly requestKey: string; readonly outcome: 'BOUND'; readonly bookingId: string };
+
+export function parseAbandonBookingRequestV1(raw: unknown): Record<string, never> {
+  closed(raw, '$', []);
+  return {};
+}
+
+export function parseAbandonBookingResultV1(raw: unknown): AbandonBookingResultV1 {
+  const value = closed(raw, '$', ['requestKey', 'outcome', 'bookingId']);
+  const requestKey = parseIdempotencyKey(value.requestKey);
+  const outcome = oneOf(value.outcome, '$.outcome', ['ABANDONED', 'BOUND']);
+  if (outcome === 'BOUND')
+    return { requestKey, outcome, bookingId: uuid(value.bookingId, '$.bookingId') };
+  if (value.bookingId !== null) throw new ContractViolation('EXPECTED_NULL', '$.bookingId');
+  return { requestKey, outcome, bookingId: null };
+}
 
 /** Optional create field; validated by Subscription, never a client assertion of payment. */
 export interface SubscriptionSelectionV1 {

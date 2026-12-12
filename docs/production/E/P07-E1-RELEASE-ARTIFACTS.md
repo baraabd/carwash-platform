@@ -1,9 +1,10 @@
 # P07-E1 — Immutable release artifacts, SBOM/provenance and separate migration jobs
 
 Lane E · parent task P07-E (staging, artifacts, migrations, backup/restore, governance).
-Status (2026-11-28): **implemented; the final promotion source still requires its
-own rehearsal and subsequent `main` GHCR publication evidence.** Earlier runs
-do not certify the changed source. Artifact verification is separate from staging
+Status (2026-12-12): **local development only; automatic external publication is
+disabled.** Every final source still requires its own CI rehearsal. A future
+approved release requires separate manual GHCR publication evidence. Earlier runs
+do not certify changed source. Artifact verification is separate from hosting
 deployment and release-candidate approval.
 
 ## What this adds
@@ -16,8 +17,37 @@ deployment and release-candidate approval.
 | `scripts/production/E/release/build-release.mjs`                       | `build` one catalog target (runtime + migration image) with BuildKit SPDX SBOM and `mode=max` SLSA provenance, push, read the attestations back **from the registry**; `assemble` all parts into `release-manifest.json`; `local-registry` for PR rehearsal.                               |
 | `scripts/production/E/release/verify-release.mjs`                      | Verifies a manifest (or one part) against the registry by digest: digest, platform, revision label, attestation presence and hashes, provenance names the source commit, migration-set digest recomputed from git, `docker pull <repo>@<digest>`.                                          |
 | `scripts/production/E/release/rehearse-migration-job.mjs`              | Runs the **published** migration image by digest against a real PostgreSQL 16 provisioned by `infra/postgres/provision.sh`.                                                                                                                                                                |
-| `.github/workflows/p07-release-artifacts.yml`, `p07-release-build.yml` | PR: rehearsal against a loopback registry, read-only token. `main`: GHCR publication + `actions/attest-build-provenance` (Sigstore).                                                                                                                                                       |
+| `.github/workflows/p07-release-artifacts.yml`, `p07-release-build.yml` | PR, push and default manual run: complete loopback rehearsal with a read-only token. GHCR publication and signed provenance require the explicit manual and repository opt-ins below. |
 | `tests/production/E/release-artifacts.test.mjs`                        | Pure/static tests (18 incl. existing CI coverage guard).                                                                                                                                                                                                                                   |
+
+## Local development and publication policy
+
+Pull requests and pushes to `main` or `develop`, and ordinary manual runs, build
+every catalog image, push to a disposable loopback registry, verify SBOM and
+provenance, pull by digest, scan migration images, and rehearse migrations against
+real PostgreSQL. All existing CI, security and acceptance requirements remain
+enabled. These workflows do not deploy to Vercel or Railway.
+
+The repository variable `CW_RELEASE_PUBLISH_ENABLED` must remain absent or
+`false` during local development. A future approved GHCR publication requires
+**both** the repository variable set to the exact lowercase string `true` and a
+manual `P07 release artifacts` run on `main` with the boolean `publish` input
+selected. The input defaults to `false`. Push events cannot publish, even if the
+repository variable is enabled. Publication requires the approved caller workflow
+reference, so another workflow cannot authorize it through `inputs.publish` alone.
+
+A read-only policy job selects the path using strict JavaScript comparisons;
+GitHub expression string equality is case-insensitive. The reusable build
+independently checks the original dispatch event, caller, branch and repository
+variable before emitting a build matrix or performing registry operations. A
+requested mode that differs from this policy fails. Registry selection, login and
+attestation steps consume the authorized mode. `Release artifacts verified`
+requires a successful selector, a successful selected path, and a skipped
+unselected path; missing, failed, cancelled or skipped required work cannot pass.
+
+An explicitly enabled GHCR publication creates release artifacts only. Hosting
+deployment and production authorization still require their own accepted evidence
+and owner approval. See the [local development policy](LOCAL_ONLY_DEVELOPMENT_2026-12-12.md).
 
 ## Artifact model
 
@@ -80,8 +110,9 @@ part, SBOM, provenance, verify report and migration-job report for 90 days.
 
 ## Not proven here / remaining blockers
 
-- **GHCR publication** happens only on `main` after merge; until that run is green there
-  is no published release. Package visibility/retention on GHCR is an owner setting.
+- **GHCR publication** remains disabled during local development. A future
+  explicitly enabled manual `main` run must succeed before its source has a
+  published release. Package visibility/retention on GHCR is an owner setting.
 - Staging deployment by digest, sanitized config revisions, TLS/DNS/object storage
   wiring: P07-E2. Populated upgrade, backup/restore, broker/Redis/object recovery,
   alerts, RPO/RTO: P07-E3. Governance and CodeQL disposition: P07-E4. RC freeze: P07-E5.
@@ -97,5 +128,5 @@ part, SBOM, provenance, verify report and migration-job report for 90 days.
   code-absence assessments can clear their exact occurrences. It uses no CVE
   ignore list. Final-source scan and rehearsal results remain required; ordinary
   F009 runtime-image passes cannot substitute for them.
-- BuildKit provenance is unsigned in the PR rehearsal; Sigstore-signed GitHub
+- BuildKit provenance is unsigned in the loopback rehearsal; Sigstore-signed GitHub
   attestations exist only for the GHCR publication.

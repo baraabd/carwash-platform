@@ -171,6 +171,28 @@ test('bookings: DST and viewer timezone cannot change Reporting periods or excee
   }
 });
 
+test('bookings: a future slot belongs only to its own UTC day across midnight, month and year boundaries', () => {
+  for (const [createdAt, expectedDay] of [
+    ['2026-12-11T21:43:00Z', '2026-12-12'],
+    ['2026-11-30T23:59:59Z', '2026-12-01'],
+    ['2026-12-31T23:59:59Z', '2027-01-01'],
+    ['2028-02-28T23:59:59Z', '2028-02-29'],
+  ]) {
+    const created = new Date(createdAt);
+    const startsAt = new Date(created.getTime() + 3 * 3_600_000);
+    const prior = periodWindow('today', created);
+    const selected = periodWindow('today', startsAt);
+    assert.equal(selected.from, `${expectedDay}T00:00:00Z`, createdAt);
+    assert.ok(startsAt.getTime() >= Date.parse(prior.to), createdAt);
+    assert.ok(startsAt.getTime() >= Date.parse(selected.from), createdAt);
+    assert.ok(startsAt.getTime() < Date.parse(selected.to), createdAt);
+    assert.equal(Date.parse(selected.to) - Date.parse(selected.from), 86_400_000, createdAt);
+    // A midnight boundary starts the following window; it is not included in
+    // the previous day's half-open interval.
+    assert.equal(periodWindow('today', new Date(selected.to)).from, selected.to, createdAt);
+  }
+});
+
 test('bookings: search accepts only a full reference; statuses map to the reference palette', () => {
   const id = crypto.randomUUID();
   assert.equal(bookingReference(`  ${id.toUpperCase()} `), id);

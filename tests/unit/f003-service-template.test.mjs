@@ -61,20 +61,20 @@ test('F003 renderer snapshot and structure are deterministic', () => {
       'Dockerfile',
     ],
   );
-  // The template includes the reviewed Docker runtime and the UTC database
-  // transport invariant, so newly generated owners cannot reintroduce clock drift.
+  // The template includes the verified musl rootfs assembly and the UTC database
+  // transport invariant, so generated owners preserve both runtime contracts.
   // These service-template hashes are not approved HTML or visual snapshots.
   assert.equal(
     snapshot('identity'),
-    '6240819d7e58622e46fabe4321b8ee88cd09ef512c6ea0af0908c6df51e09ff0',
+    '19808349da8faa9288508c48ec4b5c64bd652339bf7a9e7709dc5db3b6e324bc',
   );
   assert.equal(
     snapshot('catalog'),
-    '0ad6388b1118c7daef8cdd01b2e1bd3ae9984138bf7963983e821fca82264bd8',
+    'd5fb834a28fbf83e39c69bcd673d08dca972586061d9f23073b214b5d4bdf7f2',
   );
   assert.equal(
     snapshot('communications'),
-    '12adb96ee94f5bf0e2e2ed9b500ab908f48fb8c83f0204af3ba91d23c4460ac5',
+    '4e4bfbc02b2e760083b92b637971fc7a569e05203c413eab7cbed013e9abb7e2',
   );
 });
 
@@ -358,7 +358,7 @@ test('shared bootstrap closes the owner application if transport setup fails', a
   assert.equal(closed, true);
 });
 
-// The deployed distroless runtime has no named node user. Numeric UID/GID must
+// The assembled runtime uses a fixed numeric identity. UID/GID must
 // preserve the same unprivileged contract, never accept an earlier safe USER
 // followed by a root override in the final stage.
 for (const [user, expected] of [

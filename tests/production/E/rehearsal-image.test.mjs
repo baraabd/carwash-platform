@@ -26,13 +26,14 @@ function imageTest(name, fn) {
   });
 }
 
-for (const tag of ['registry:3.0.0', 'postgres:16.10-alpine', 'node:24.21.0-bookworm-slim']) {
+for (const tag of ['registry:3.0.0', 'postgres:16.10-alpine', 'node:24.24.0-alpine3.25']) {
   imageTest(`${tag}: layer rate limiting falls back with the already resolved digest`, async () => {
     const calls = [];
     const name = tag.split(':')[0];
     const reference = await pullRehearsalImage(tag, async (args) => {
       calls.push(args);
       if (args[0] === 'buildx') return ok(JSON.stringify({ digest }));
+      if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
       return args[1].startsWith(mirror) ? limited() : ok();
     });
 
@@ -41,6 +42,7 @@ for (const tag of ['registry:3.0.0', 'postgres:16.10-alpine', 'node:24.21.0-book
       ['buildx', 'imagetools', 'inspect', `${mirror}/${tag}`, '--format', '{{json .Manifest}}'],
       ['pull', `${mirror}/${name}@${digest}`],
       ['pull', `${name}@${digest}`],
+      ['image', 'inspect', '--format', '{{json .RepoDigests}}', `${name}@${digest}`],
     ]);
   });
 }
@@ -54,10 +56,11 @@ imageTest(
       if (args[0] === 'buildx') {
         return args[3].startsWith(mirror) ? limited() : ok(JSON.stringify({ digest }));
       }
+      if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
       return ok();
     });
     assert.equal(reference, `${mirror}/registry@${digest}`);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     assert.equal(calls[1][3], 'registry:3.0.0');
     assert.deepEqual(calls[2], ['pull', reference]);
   },
@@ -69,10 +72,11 @@ imageTest(
     const calls = [];
     const reference = await pullRehearsalImage('postgres:16.10-alpine', async (args) => {
       calls.push(args);
+      if (args[0] === 'image') return ok(JSON.stringify([args.at(-1)]));
       return args[0] === 'buildx' ? ok(JSON.stringify({ digest })) : ok();
     });
     assert.equal(reference, `${mirror}/postgres@${digest}`);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.deepEqual(calls[1], ['pull', reference]);
   },
 );

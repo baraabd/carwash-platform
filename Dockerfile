@@ -1,15 +1,15 @@
-# One Dockerfile, parameterised by SERVICE, for all ten services.
+# One Dockerfile, parameterised by SERVICE, for every service owner.
 #
-# Keeping it single means the ten images cannot drift apart in how they install,
+# Keeping it single means the owner images cannot drift apart in how they install,
 # build, drop privileges or shut down. The service-specific parts are its own
 # workspace package, its own Prisma schema and its own generated client - never a
 # shared database layer.
 #
 # The base image tag is passed in so the acceptance run pins exactly the image it
 # resolved and recorded a digest for, rather than whatever `latest` means today.
-ARG NODE_IMAGE=node:24.21.0-bookworm-slim
-ARG RUNTIME_IMAGE=gcr.io/distroless/base-nossl-debian13@sha256:89815d620ac01d8de13cdaf04d19ed874447ca2296d4985b14b818f6e5e47854
-ARG NATIVE_RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
+ARG NODE_IMAGE=node:24.24.0-alpine3.25
+ARG RUNTIME_IMAGE=docker.io/library/node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+ARG NATIVE_RUNTIME_IMAGE=docker.io/library/node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 # ---------------------------------------------------------------- builder ----
 FROM ${NODE_IMAGE} AS builder
@@ -42,9 +42,17 @@ RUN pnpm --filter "@carwash/${SERVICE}" run generate \
 RUN pnpm --filter "@carwash/${SERVICE}" --prod deploy --legacy /deploy
 
 # ----------------------------------------------------------------- runner ----
-FROM ${NATIVE_RUNTIME_IMAGE} AS native_libraries
+# Both donor roles use immutable official Node/Alpine artifacts. An isolated
+# donor stage keeps dependency installation away from verified package and Node bytes.
+FROM ${RUNTIME_IMAGE} AS runtime_node
+FROM ${NATIVE_RUNTIME_IMAGE} AS native_rootfs
+COPY --from=runtime_node /usr/local/bin/node /usr/local/bin/node
+COPY scripts/ci/native-rootfs.mjs scripts/ci/native-runtime.lock.json /assembly/
+RUN ["node", "/assembly/native-rootfs.mjs", "--source-root", "/", "--output-root", "/runtime-rootfs", "--profile", "runtime"]
 
-FROM ${RUNTIME_IMAGE} AS runner
+FROM scratch AS runner
+ENV PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs
 ARG SERVICE
 ENV NODE_ENV=production
 ENV SERVICE_NAME=${SERVICE}
@@ -54,23 +62,11 @@ ENV HOST=0.0.0.0
 ENV PORT=3000
 
 WORKDIR /app
-COPY --from=builder /usr/local/bin/node /usr/local/bin/node
-# The distroless base-nossl runtime intentionally omits libstdc++/libgcc.
-# Copy Debian 13 ABI libraries with their original package identities and licenses.
-# Do not copy the donor OpenSSL libraries or hide copied binaries from scanners.
-COPY --from=native_libraries /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /usr/lib/x86_64-linux-gnu/libstdc++.so.6
-COPY --from=native_libraries /usr/lib/x86_64-linux-gnu/libgcc_s.so.1 /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
-COPY --from=native_libraries /var/lib/dpkg/status.d/libstdc++6 /var/lib/dpkg/status.d/libstdc++6
-COPY --from=native_libraries /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/libgcc-s1
-COPY --from=native_libraries /usr/share/doc/libstdc++6 /usr/share/doc/libstdc++6
-COPY --from=native_libraries /usr/share/doc/libgcc-s1 /usr/share/doc/libgcc-s1
-# Remove unused legacy iconv code; retain original package metadata and licences.
-USER 0
-RUN ["/usr/local/bin/node","-e","const fs=require('node:fs');for(const name of [\"UHC.so\",\"ISO-2022-CN-EXT.so\",\"IBM1390.so\",\"IBM1399.so\"]){const file='/usr/lib/x86_64-linux-gnu/gconv/'+name;if(!fs.lstatSync(file).isFile())throw Error('UNEXPECTED_CONVERTER_FILE');fs.unlinkSync(file);}"]
+COPY --from=native_rootfs /runtime-rootfs /
 COPY --from=builder --chown=1000:1000 /deploy /app
 
 # A numeric unprivileged identity avoids assuming users from the builder image.
-# Only the exact pinned Node binary and production dependency tree are copied.
+# Only the verified native rootfs and production dependency tree are copied.
 USER 1000:1000
 ENTRYPOINT []
 

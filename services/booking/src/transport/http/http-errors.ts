@@ -67,6 +67,7 @@ const BY_DOMAIN: Readonly<Record<BookingErrorCode, ApiCode>> = {
   IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
   IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
   IDEMPOTENCY_IN_PROGRESS: 'IDEMPOTENCY_IN_PROGRESS',
+  BOOKING_REQUEST_ABANDONED: 'CONFLICT',
   HOLD_ALREADY_BOOKED: 'BUSINESS_RULE_VIOLATION',
   QUOTE_ALREADY_BOOKED: 'BUSINESS_RULE_VIOLATION',
   QUOTE_NOT_USABLE: 'BUSINESS_RULE_VIOLATION',
@@ -103,7 +104,12 @@ const MESSAGE: Readonly<Record<ApiCode, string>> = {
 
 const REASON = /^[A-Z][A-Z0-9_]{2,63}$/;
 /** P04-C3 conflicts whose domain code is the public reason. */ const REASONED: ReadonlySet<BookingErrorCode> =
-  new Set<BookingErrorCode>(['BOOKING_NOT_CONFIRMED', 'BOOKING_CANCELLED', 'CHANGE_IN_PROGRESS']);
+  new Set<BookingErrorCode>([
+    'BOOKING_NOT_CONFIRMED',
+    'BOOKING_CANCELLED',
+    'CHANGE_IN_PROGRESS',
+    'BOOKING_REQUEST_ABANDONED',
+  ]);
 
 export interface MappedError {
   readonly code: ApiCode;

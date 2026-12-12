@@ -16,7 +16,12 @@ design
 docs
 tests
 infra
-scripts/dev
+# Native assembly needs only these two reviewed script inputs.
+scripts/*
+!scripts/ci
+scripts/ci/*
+!scripts/ci/native-rootfs.mjs
+!scripts/ci/native-runtime.lock.json
 *.md
 .env
 .env.*

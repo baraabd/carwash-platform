@@ -24,7 +24,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const IMAGES = {
   postgres: 'postgres:16.10-alpine',
   rabbitmq: 'rabbitmq:4.2-management-alpine',
-  node: 'node:24.21.0-bookworm-slim',
+  node: 'node:24.24.0-alpine3.25',
 };
 
 const catalog = JSON.parse(

@@ -1,67 +1,86 @@
 import assert from 'node:assert/strict';
-import { LEGACY_CONVERTER_RUNTIME_PROBE } from './runtime-hardening.mjs';
+import {
+  assertHardenedRuntimeSbom,
+  assertNativeClosure,
+  assertNativeRuntimeProof,
+  nativeClosureProbeSource,
+  nativeRuntimeProbeSource,
+} from './runtime-hardening.mjs';
 
-export const NATIVE_PACKAGES = Object.freeze(['libgcc-s1', 'libstdc++6']);
-export const NATIVE_PACKAGE_VERSION = '14.2.0-19';
+// This package is fixed by pnpm-lock.yaml. The existing PHC fixture was produced
+// and verified with the previous glibc addon, before moving the runtime to musl.
+// It is public test data, never a user credential or production password hash.
+export const ARGON2_COMPATIBILITY = Object.freeze({
+  version: '0.45.2',
+  addonSha256: '143e145f409c78f211f5694af72610f96c0adb067ca38b7737ac342d02e23623',
+  plaintext: 'native-runtime-compatibility-fixture',
+  existingHash:
+    '$argon2id$v=19$m=8192,t=2,p=1$Y2Fyd2FzaC1tdXNsLXYxISE$Lu4pmNEBbuI9+hV4ltNJxrpFoMR3tFRvH8pA9NnnQHs',
+});
 
-/** Missing native package inventory is a gate failure, not a clean scan. */
+/** Missing or foreign native package inventory is a failure, not a clean scan. */
 export function assertNativeSbom(sbom) {
-  assert.equal(sbom?.bomFormat, 'CycloneDX');
-  assert.ok(Array.isArray(sbom.components));
-  const native = NATIVE_PACKAGES.map((name) => {
-    const found = sbom.components.filter((component) => component?.name === name);
-    assert.equal(found.length, 1, `Missing or duplicated native SBOM package: ${name}`);
-    const [component] = found;
-    assert.equal(
-      component.version,
-      NATIVE_PACKAGE_VERSION,
-      `Wrong native package version: ${name}`,
-    );
-    assert.equal(
-      component.purl,
-      `pkg:deb/debian/${encodeURIComponent(name)}@${NATIVE_PACKAGE_VERSION}?arch=amd64&distro=debian-13.7`,
-      `Wrong native package identity: ${name}`,
-    );
-    return { name, version: component.version, purl: component.purl };
-  });
-  assert.ok(
-    !sbom.components.some((component) => component?.name === 'libssl3t64'),
-    'System OpenSSL must not be reintroduced into the nossl runtime',
-  );
-  return native;
+  return assertHardenedRuntimeSbom(sbom, 'runtime');
 }
 
-// Executed by Node inside the final image, with no host shell or network.
-// This checks bundled TLS/crypto and the actual native password module,
-// not merely that the HTTP process can reach its health route.
+export function assertServiceNativeRuntimeProof(proof, imageId, serviceId) {
+  assertNativeRuntimeProof(proof, imageId);
+  if (serviceId !== 'identity') {
+    assert.equal(proof.argon2, null);
+    assertNativeClosure(proof.loadedClosure, proof.receipt);
+    return proof;
+  }
+  const addon = proof.argon2;
+  assert.equal(addon?.version, ARGON2_COMPATIBILITY.version);
+  assert.match(
+    addon?.path ?? '',
+    /^\/app\/node_modules\/.+\/argon2\/prebuilds\/linux-x64\/argon2\.musl\.node$/,
+  );
+  assert.equal(addon?.sha256, ARGON2_COMPATIBILITY.addonSha256);
+  for (const field of [
+    'existingHashVerified',
+    'existingWrongPasswordRejected',
+    'newHashVerified',
+    'newWrongPasswordRejected',
+  ])
+    assert.equal(addon?.[field], true, `Missing Argon2 compatibility proof: ${field}`);
+  assertNativeClosure(proof.loadedClosure, proof.receipt, [addon]);
+  return proof;
+}
+
+// Executed inside the final immutable image without a network or writable rootfs.
+// Requiring the actual service's security-kit ensures the deployed dependency,
+// its selected musl addon and the previously persisted hash format are exercised.
 export const NATIVE_RUNTIME_PROBE = String.raw`
 (async () => {
   const assert = require('node:assert/strict');
   const fs = require('node:fs');
+  const path = require('node:path');
   const crypto = require('node:crypto');
-  require('node:tls').createSecureContext();
-  const keys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const input = Buffer.from('native-runtime-check');
-  assert.ok(crypto.verify('sha256', input, keys.publicKey, crypto.sign('sha256', input, keys.privateKey)));
-  for (const name of ['libgcc-s1', 'libstdc++6']) {
-    const record = fs.readFileSync('/var/lib/dpkg/status.d/' + name, 'utf8').split(String.fromCharCode(10));
-    assert.ok(record.includes('Package: ' + name));
-    assert.ok(record.includes('Version: 14.2.0-19'));
-    assert.ok(record.includes('Architecture: amd64'));
-  }
-  for (const file of ['libssl.so.3', 'libcrypto.so.3'])
-    assert.ok(!fs.existsSync('/usr/lib/x86_64-linux-gnu/' + file));
-  ${LEGACY_CONVERTER_RUNTIME_PROBE}
-  const identity = process.argv[1] === 'identity';
-  if (identity) {
+  const nativeRuntime = ${nativeRuntimeProbeSource()};
+  let argon2Proof = null;
+  if (process.argv[1] === 'identity') {
     const own = require('node:module').createRequire(require.resolve('@carwash/security-kit'));
     const argon2 = own('argon2');
-    const hash = await argon2.hash('native-runtime-check', { memoryCost: 8192, timeCost: 1, parallelism: 1 });
+    const packagePath = own.resolve('argon2/package.json');
+    const version = JSON.parse(fs.readFileSync(packagePath, 'utf8')).version;
+    assert.equal(version, ${JSON.stringify(ARGON2_COMPATIBILITY.version)});
+    const addonPath = fs.realpathSync(path.join(path.dirname(packagePath), 'prebuilds/linux-x64/argon2.musl.node'));
+    assert.match(addonPath, /^\/app\/node_modules\/.+\/argon2\/prebuilds\/linux-x64\/argon2\.musl\.node$/);
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(addonPath)).digest('hex');
+    assert.equal(sha256, ${JSON.stringify(ARGON2_COMPATIBILITY.addonSha256)});
+    assert.equal(await argon2.verify(${JSON.stringify(ARGON2_COMPATIBILITY.existingHash)}, ${JSON.stringify(ARGON2_COMPATIBILITY.plaintext)}), true);
+    assert.equal(await argon2.verify(${JSON.stringify(ARGON2_COMPATIBILITY.existingHash)}, 'different-fixture'), false);
+    const hash = await argon2.hash('native-runtime-check', { type: argon2.argon2id, memoryCost: 8192, timeCost: 2, parallelism: 1 });
     assert.equal(await argon2.verify(hash, 'native-runtime-check'), true);
     assert.equal(await argon2.verify(hash, 'different-fixture'), false);
+    argon2Proof = { version, path: addonPath, sha256, existingHashVerified: true,
+      existingWrongPasswordRejected: true, newHashVerified: true, newWrongPasswordRejected: true };
   }
-  console.log(JSON.stringify({ node: process.version, openssl: process.versions.openssl,
-    uid: process.getuid(), crypto: true, tls: true, argon2: identity, packageInventory: true,
-    legacyConverters }));
-})().catch(() => { console.error('NATIVE_RUNTIME_PROBE_FAILED'); process.exitCode = 1; });
+  const loadedClosure = ${nativeClosureProbeSource('argon2Proof ? [argon2Proof] : []')};
+  console.log(JSON.stringify({ ...nativeRuntime, argon2: argon2Proof, loadedClosure }));
+})().catch((error) => {
+  console.error('NATIVE_RUNTIME_PROBE_FAILED: ' + String(error?.message ?? 'unknown failure').slice(0, 1000));
+  process.exitCode = 1;
+});
 `;

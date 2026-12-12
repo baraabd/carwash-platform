@@ -874,6 +874,15 @@
           "safe": false,
           "paged": false
         },
+        "abandonCreateRequest": {
+          "method": "POST",
+          "path": "/bookings/by-request/:idempotencyKey/abandon",
+          "access": "principal",
+          "idempotent": true,
+          "revisioned": false,
+          "safe": false,
+          "paged": false
+        },
         "createHold": {
           "method": "POST",
           "path": "/booking-holds",
@@ -923,7 +932,8 @@
       "reasons": [
         "SUBSCRIPTION_COVERAGE_UNSUPPORTED",
         "ENTITLEMENT_REJECTED",
-        "SUBSCRIPTION_RESCHEDULE_UNAVAILABLE"
+        "SUBSCRIPTION_RESCHEDULE_UNAVAILABLE",
+        "BOOKING_REQUEST_ABANDONED"
       ]
     },
     "subscription.v1": {

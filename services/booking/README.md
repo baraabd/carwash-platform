@@ -31,3 +31,33 @@ Design, invariants, evidence and blockers: `docs/production/C/P02-C2-booking.md`
 and `docs/production/C/contract-requests/CR-P02-C2-booking-v1.md`; technician view:
 `docs/production/C/P03-C3-booking-technician-view.md` and
 `docs/production/C/contract-requests/CR-P03-C3-booking-technician-view.md`.
+
+## Ambiguous create recovery
+
+`POST /internal/v1/booking/bookings/by-request/:idempotencyKey/abandon` requires
+the authenticated principal's `bookings.create:self` permission, an empty JSON
+object and an `Idempotency-Key` header equal to the target key. The receipt is
+`{ requestKey, outcome: 'ABANDONED', bookingId: null }`, or
+`{ requestKey, outcome: 'BOUND', bookingId }` when a booking already exists.
+`BOUND` recovers the existing booking; it does not cancel it or repeat its saga.
+
+An absent/capturing key is retired under the same unique key and row lock used
+by create binding. Snapshot capture makes owner reads only. A retired capture
+cannot bind a booking or start external money/capacity effects, and cleanup
+cannot delete the terminal fence. A database trigger protects the tombstone
+against older replica lease updates or deletion. The retirement timestamp and
+correlation ID remain in the owner database; no personal command payload is
+needed in browser storage.
+
+Migration `20261212090000_booking_create_recovery_fence` is additive. Its follow-up
+`20261212091000_booking_create_recovery_function_acl` removes direct PUBLIC
+execution of the guard and disables PUBLIC execution for future functions owned
+by the Booking migration identity. The trigger retains invoker rights and works
+for Booking runtime writes without granting the runtime direct EXECUTE. These
+database ACLs have no Prisma schema-model representation.
+
+Apply both migrations before the new Booking API and customer bundle. Keep them
+and their tombstones when rolling application code back; deleting a tombstone could
+permit an old delayed create. Older replicas may return a conflict for a retired
+key but cannot bind it. Readiness, hosted acceptance and rollout remain separate
+from these local implementation guarantees.

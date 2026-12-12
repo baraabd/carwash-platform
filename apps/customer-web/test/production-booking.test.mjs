@@ -402,6 +402,154 @@ test('not-found recovery keeps the ambiguous-create fence; new confirmation stay
   );
 });
 
+test('offline create then reload retires the opaque key at Booking before allowing a new booking', async () => {
+  const h = harness();
+  await ready(h);
+  h.state.override = (request) => {
+    if (request.path.endsWith('/bookings') && request.method === 'POST')
+      throw new Error('offline before the request reached Booking');
+    return null;
+  };
+  assert.equal(await h.client.confirm(), null);
+  const originalKey = h.client.getSnapshot().unknownCreateKey;
+  assert.ok(originalKey);
+  assert.deepEqual([...h.storage.values()], [originalKey]);
+  const reloaded = new ProductionBookingClient(h.options);
+  h.state.override = null;
+  reloaded.bindSession(session);
+  await reloaded.recoverCreate();
+  assert.equal(reloaded.getSnapshot().unknownCreateKey, null);
+  assert.equal(reloaded.getSnapshot().pending, null);
+  assert.equal(reloaded.getSnapshot().selectedBooking, null);
+  assert.equal(h.storage.size, 0);
+  assert.ok(h.state.abandonedBookingKeys.has(originalKey));
+  const retirement = h.requests.find((request) => request.path.endsWith('/abandon'));
+  assert.equal(retirement.headers['idempotency-key'], originalKey);
+  assert.equal(
+    retirement.headers['x-wg-session-binding'],
+    `${session.principalKind}:${session.subject}:${session.sessionId}:${session.authVersion}`,
+  );
+  assert.deepEqual(retirement.body, {}, 'customer details never enter recovery storage or command');
+  h.client = reloaded;
+  await ready(h);
+  assert.ok(await reloaded.confirm());
+  const creates = h.requests.filter(
+    (request) => request.path.endsWith('/bookings') && request.method === 'POST',
+  );
+  assert.equal(creates.length, 2);
+  assert.notEqual(creates[1].headers['idempotency-key'], originalKey);
+});
+
+test('reload retirement racing a bound create recovers that booking without issuing a second create', async () => {
+  const h = harness();
+  const key = 'racing_booking_request_1234';
+  h.storage.set(`${principal.kind}:${principal.subjectId}`, key);
+  h.state.override = (request) => {
+    if (request.path.endsWith('/abandon')) {
+      h.state.bookingKeys.set(key, booking());
+      return response({ requestKey: key, outcome: 'BOUND', bookingId: booking().bookingId });
+    }
+    return null;
+  };
+  const reloaded = new ProductionBookingClient(h.options);
+  reloaded.bindSession(session);
+  await reloaded.recoverCreate();
+  assert.equal(reloaded.getSnapshot().selectedBooking.bookingId, booking().bookingId);
+  assert.equal(reloaded.getSnapshot().unknownCreateKey, null);
+  assert.equal(h.storage.size, 0);
+  assert.equal(
+    h.requests.some((request) => request.path.endsWith('/bookings') && request.method === 'POST'),
+    false,
+  );
+});
+
+test('reload keeps its recovery fence until the owner returns a valid correlated retirement receipt', async () => {
+  const key = 'unresolved_booking_request_1234';
+  for (const receipt of [
+    () => error(503, 'DEPENDENCY_UNAVAILABLE'),
+    () => error(401, 'AUTH_REQUIRED'),
+    () =>
+      response({
+        requestKey: 'different_booking_request_1234',
+        outcome: 'ABANDONED',
+        bookingId: null,
+      }),
+    () => response({ requestKey: key, outcome: 'ABANDONED', bookingId: id(60) }),
+    () => response({ requestKey: key, outcome: 'BOUND', bookingId: id(99) }),
+  ]) {
+    const h = harness();
+    const storageKey = `${principal.kind}:${principal.subjectId}`;
+    h.storage.set(storageKey, key);
+    h.state.override = (request) => (request.path.endsWith('/abandon') ? receipt() : null);
+    const reloaded = new ProductionBookingClient(h.options);
+    reloaded.bindSession(session);
+    await reloaded.recoverCreate();
+    assert.equal(reloaded.getSnapshot().unknownCreateKey, key);
+    assert.equal(reloaded.getSnapshot().selectedBooking, null);
+    assert.equal(h.storage.get(storageKey), key);
+    reloaded.setContact({ name: 'غير محفوظ', phone: '0912345678', notes: '' });
+    assert.equal(reloaded.getSnapshot().draft.contact.name, '');
+  }
+});
+
+test('an unfinished capture can be retired after reload, but a failed owner read cannot retire anything', async () => {
+  const key = 'capturing_booking_request_1234';
+  for (const status of [409, 503, 401]) {
+    const h = harness();
+    h.storage.set(`${principal.kind}:${principal.subjectId}`, key);
+    h.state.override = (request) => {
+      if (request.method === 'GET' && request.path.includes('/by-request/'))
+        return error(
+          status,
+          status === 409
+            ? 'IDEMPOTENCY_IN_PROGRESS'
+            : status === 401
+              ? 'AUTH_REQUIRED'
+              : 'DEPENDENCY_UNAVAILABLE',
+        );
+      return null;
+    };
+    const reloaded = new ProductionBookingClient(h.options);
+    reloaded.bindSession(session);
+    await reloaded.recoverCreate();
+    assert.equal(reloaded.getSnapshot().unknownCreateKey, status === 409 ? null : key);
+    assert.equal(
+      h.requests.some((request) => request.path.endsWith('/abandon')),
+      status === 409,
+    );
+  }
+});
+
+test('a late retirement receipt cannot clear a replacement identity recovery key', async () => {
+  const h = harness();
+  const key = 'old_booking_request_1234';
+  h.storage.set(`${principal.kind}:${principal.subjectId}`, key);
+  const entered = Promise.withResolvers();
+  const deferred = Promise.withResolvers();
+  h.state.override = (request) => {
+    if (request.path.endsWith(`/${key}/abandon`)) {
+      entered.resolve();
+      return deferred.promise;
+    }
+    if (request.path.endsWith('/abandon')) return error(503, 'DEPENDENCY_UNAVAILABLE');
+    return null;
+  };
+  const reloaded = new ProductionBookingClient(h.options);
+  reloaded.bindSession(session);
+  await entered.promise;
+  const replacement = { ...session, subject: id(99), sessionId: id(98) };
+  const replacementKey = 'new_booking_request_1234';
+  const storageKey = `${replacement.principalKind}:${replacement.subject}`;
+  h.storage.set(storageKey, replacementKey);
+  reloaded.bindSession(replacement);
+  await reloaded.recoverCreate();
+  deferred.resolve(response({ requestKey: key, outcome: 'ABANDONED', bookingId: null }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(reloaded.getSnapshot().unknownCreateKey, replacementKey);
+  assert.equal(h.storage.get(storageKey), replacementKey);
+  assert.equal(reloaded.getSnapshot().selectedBooking, null);
+});
+
 test('unreadable 5xx to create is ambiguous and replays exact body/key; no false failed or paid state', async () => {
   const h = harness();
   await ready(h);
@@ -421,6 +569,77 @@ test('unreadable 5xx to create is ambiguous and replays exact body/key; no false
   assert.match(calls[0].headers['idempotency-key'], /^operation_key_/);
   assert.equal(calls[0].headers['idempotency-key'], calls[1].headers['idempotency-key']);
   assert.equal(h.client.getSnapshot().selectedBooking.confirmation, 'PENDING');
+});
+
+test('an in-progress create retry keeps the original command and fence until the owner binds it', async () => {
+  const h = harness();
+  await ready(h);
+  let attempts = 0;
+  h.state.override = (request) => {
+    if (request.path.endsWith('/bookings') && request.method === 'POST') {
+      attempts += 1;
+      if (attempts === 1) throw new Error('lost response while capture is running');
+      if (attempts === 2) return error(409, 'IDEMPOTENCY_IN_PROGRESS');
+    }
+    return null;
+  };
+  assert.equal(await h.client.confirm(), null);
+  const key = h.client.getSnapshot().unknownCreateKey;
+  await h.client.retryPending();
+  assert.equal(h.client.getSnapshot().pending, 'booking');
+  assert.equal(h.client.getSnapshot().unknownCreateKey, key);
+  assert.deepEqual([...h.storage.values()], [key]);
+  const before = h.client.getSnapshot().draft.contact;
+  h.client.setContact({ name: 'changed', phone: '+963900000001', notes: '' });
+  assert.deepEqual(h.client.getSnapshot().draft.contact, before);
+  assert.equal(await h.client.confirm(), null);
+  assert.equal(attempts, 2);
+  await h.client.retryPending();
+  const calls = h.requests.filter(
+    (request) => request.path.endsWith('/bookings') && request.method === 'POST',
+  );
+  assert.equal(calls.length, 3);
+  for (const call of calls) {
+    assert.equal(call.headers['idempotency-key'], key);
+    assert.deepEqual(call.body, calls[0].body);
+  }
+  assert.equal(h.client.getSnapshot().selectedBooking.bookingId, id(60));
+  assert.equal(h.storage.size, 0);
+});
+
+test('a later retry rejection cannot prove that an earlier ambiguous create failed', async () => {
+  for (const [status, code] of [
+    [401, 'AUTH_REQUIRED'],
+    [403, 'AUTH_FORBIDDEN'],
+    [429, 'RATE_LIMITED'],
+    [409, 'CONFLICT'],
+    [400, 'REQUEST_INVALID'],
+    [422, 'BUSINESS_RULE_VIOLATION'],
+  ]) {
+    const h = harness();
+    await ready(h);
+    let attempts = 0;
+    h.state.override = (request) => {
+      if (request.path.endsWith('/bookings') && request.method === 'POST') {
+        attempts += 1;
+        if (attempts === 1) throw new Error('original request outcome unknown');
+        return error(status, code);
+      }
+      return null;
+    };
+    await h.client.confirm();
+    const key = h.client.getSnapshot().unknownCreateKey;
+    await h.client.retryPending();
+    assert.equal(h.client.getSnapshot().pending, 'booking', code);
+    assert.equal(h.client.getSnapshot().unknownCreateKey, key, code);
+    assert.deepEqual([...h.storage.values()], [key], code);
+    assert.equal(await h.client.confirm(), null);
+    assert.equal(attempts, 2);
+    h.state.bookingKeys.set(key, booking());
+    assert.equal((await h.client.recoverCreate()).bookingId, id(60));
+    assert.equal(h.client.getSnapshot().pending, null);
+    assert.equal(h.storage.size, 0);
+  }
 });
 
 test('foreign persisted bookings and malformed owner lists are refused and not rendered', async () => {
@@ -530,6 +749,7 @@ test('late booking confirmation preserves a replacement session pending recovery
           entered.resolve();
           return deferred.promise;
         }
+        if (request.path.endsWith('/abandon')) return error(503, 'DEPENDENCY_UNAVAILABLE');
         return null;
       };
       const pending = h.client.confirm();

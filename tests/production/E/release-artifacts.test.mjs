@@ -21,6 +21,7 @@ import {
 } from '../../../scripts/production/E/release/manifest.mjs';
 import {
   assembleParts,
+  acquireRuntimeBases,
   imageBuildArguments,
 } from '../../../scripts/production/E/release/build-release.mjs';
 import {
@@ -87,8 +88,8 @@ function validManifest(targets = inventory().targets) {
     },
     registry: REGISTRY,
     baseImages: {
-      node: `public.ecr.aws/docker/library/node@${D('d')}`,
-      runtime: `gcr.io/distroless/nodejs24-debian13@${D('e')}`,
+      node: `docker.io/library/node@${D('d')}`,
+      runtime: `docker.io/library/node@${D('e')}`,
       nativeLibraries: `docker.io/library/node@${D('f')}`,
     },
     artifacts,
@@ -213,7 +214,7 @@ test('a tag (floating or not) is never a deployable reference', () => {
 test('an official base image is recorded canonically whatever mirror served it', () => {
   const digest = D('d');
   assert.equal(
-    canonicalOfficialReference('node:24.21.0-bookworm-slim', digest),
+    canonicalOfficialReference('node:24.24.0-alpine3.25', digest),
     `docker.io/library/node@${digest}`,
   );
   assert.ok(parseDigestReference(canonicalOfficialReference('node:24', digest)));
@@ -232,7 +233,7 @@ test('dirty source, tag base images, missing attestations and digest mismatch ar
   dirty.source.dirty = true;
   assert.ok(codes(validateManifest(dirty, t)).includes('SOURCE_NOT_CLEAN'));
   const base = validManifest();
-  base.baseImages.node = 'node:24.21.0-bookworm-slim';
+  base.baseImages.node = 'node:24.24.0-alpine3.25';
   assert.ok(codes(validateManifest(base, t)).includes('BASE_IMAGE_NOT_BY_DIGEST'));
   const unattested = validManifest();
   unattested.artifacts[1].attestations.provenance = false;
@@ -437,12 +438,30 @@ test('migration image: no app code, install shared across owners, non-root, no p
   assert.match(dockerfile, /FROM scratch AS job/);
   assert.doesNotMatch(dockerfile, /FROM \$\{NODE_IMAGE\} AS job/);
   assert.match(dockerfile, /COPY --from=builder --chown=0:0 \/migration-rootfs\/ \//);
-  const engineTarget = 'ENV PRISMA_CLI_BINARY_TARGETS=debian-openssl-3.0.x';
+  const engineTarget = 'ENV PRISMA_CLI_BINARY_TARGETS=linux-musl-openssl-3.0.x';
   assert.ok(dockerfile.includes(engineTarget));
   assert.ok(
     dockerfile.indexOf(engineTarget) < dockerfile.indexOf('pnpm install --frozen-lockfile'),
   );
-  assert.match(dockerfile, /schema-engine-debian-openssl-3\.0\.x.*fs\.constants\.X_OK/);
+  assert.match(dockerfile, /schema-engine-linux-musl-openssl-3\.0\.x.*fs\.constants\.X_OK/);
+  assert.match(
+    dockerfile,
+    /COPY scripts\/ci\/native-rootfs\.mjs scripts\/ci\/native-runtime\.lock\.json/,
+  );
+  const nativeStage = dockerfile
+    .split('FROM ${NODE_IMAGE} AS native_rootfs\n')[1]
+    ?.split('FROM ${NODE_IMAGE} AS builder')[0];
+  assert.ok(nativeStage, 'Migration rootfs must be assembled from the pristine donor');
+  assert.match(
+    nativeStage,
+    /--source-root \/ --output-root \/migration-rootfs --profile migration/,
+  );
+  assert.doesNotMatch(nativeStage, /pnpm|COPY (?:packages|services)|\/deploy/);
+  assert.match(dockerfile, /COPY --from=native_rootfs \/migration-rootfs\/ \/migration-rootfs\//);
+  assert.match(
+    dockerfile,
+    /COPY[^\n]*scripts\/production\/E\/release\/migration-native-policy\.mjs/,
+  );
   assert.match(dockerfile, /RUN node scripts\/production\/E\/release\/migration-rootfs\.mjs/);
   assert.doesNotMatch(dockerfile, /MIGRATION_RUNTIME_IMAGE|MIGRATION_NATIVE_IMAGE/);
   assert.match(
@@ -455,6 +474,9 @@ test('migration image: no app code, install shared across owners, non-root, no p
   assert.match(ignore, /^!infra\/release\/migrate-job\.mjs$/m);
   assert.match(ignore, /^!scripts\/production\/E\/release\/migration-rootfs\.mjs$/m);
   assert.match(ignore, /^!scripts\/production\/E\/release\/migration-runtime\.lock\.json$/m);
+  assert.match(ignore, /^!scripts\/production\/E\/release\/migration-native-policy\.mjs$/m);
+  assert.match(ignore, /^!scripts\/ci\/native-rootfs\.mjs$/m);
+  assert.match(ignore, /^!scripts\/ci\/native-runtime\.lock\.json$/m);
   assert.match(ignore, /^\.env$/m);
 });
 
@@ -476,10 +498,13 @@ test('release workflows: SHA-pinned actions, no floating tags, rehearsal has no 
   const rehearse = /rehearse:\n([\s\S]*?)\n {2}publish:/.exec(caller)[1];
   assert.doesNotMatch(rehearse, /:\s*write/);
   assert.match(rehearse, /publish: false/);
-  const publish = caller.slice(caller.indexOf('  publish:'));
-  assert.match(publish, /github\.ref == 'refs\/heads\/main'/);
+  const publish = caller.split('\n  publish:')[1].split('\n  gate:')[0];
+  assert.match(publish, /needs: policy/);
+  assert.match(publish, /needs\.policy\.outputs\.mode == 'publication'/);
+  assert.match(publish, /publish: true/);
   const build = read('.github/workflows/p07-release-build.yml');
   assert.doesNotMatch(build.split('\njobs:')[0], /^permissions:/m);
+  assert.match(build, /release-workflow-gate\.mjs --authorize-build/);
   assert.match(build, /--provenance=mode=max|verify-release\.mjs --part/);
 });
 
@@ -505,17 +530,27 @@ test('runtime and migration builds receive their own immutable image inputs', ()
       pullReference: `public.ecr.aws/docker/library/node@${D('b')}`,
     },
     toolLock: {
-      runtime: { image: `gcr.io/distroless/base-nossl-debian13@${D('c')}` },
-      nativeLibraries: { image: `gcr.io/distroless/cc-debian13@${D('d')}` },
+      runtime: { image: `docker.io/library/node@${D('c')}` },
+      nativeLibraries: { image: `docker.io/library/node@${D('d')}` },
+    },
+    runtimeBases: {
+      runtime: {
+        reference: `docker.io/library/node@${D('c')}`,
+        pullReference: `public.ecr.aws/docker/library/node@${D('c')}`,
+      },
+      nativeLibraries: {
+        reference: `docker.io/library/node@${D('d')}`,
+        pullReference: `public.ecr.aws/docker/library/node@${D('d')}`,
+      },
     },
   };
   assert.deepEqual(imageBuildArguments({ ...inputs, role: 'runtime' }), [
     '--build-arg',
     `NODE_IMAGE=${inputs.nodeBase.pullReference}`,
     '--build-arg',
-    `RUNTIME_IMAGE=${inputs.toolLock.runtime.image}`,
+    `RUNTIME_IMAGE=${inputs.runtimeBases.runtime.pullReference}`,
     '--build-arg',
-    `NATIVE_RUNTIME_IMAGE=${inputs.toolLock.nativeLibraries.image}`,
+    `NATIVE_RUNTIME_IMAGE=${inputs.runtimeBases.nativeLibraries.pullReference}`,
   ]);
   assert.deepEqual(imageBuildArguments({ ...inputs, role: 'migration' }), [
     '--build-arg',
@@ -560,10 +595,208 @@ test('runtime and migration builds receive their own immutable image inputs', ()
         value.toolLock.nativeLibraries.image = 'native:latest';
       },
     ],
+    [
+      'runtime',
+      (value) => {
+        delete value.runtimeBases;
+      },
+    ],
+    [
+      'runtime',
+      (value) => {
+        value.nodeBase.pullReference = `example.com/library/node@${D('a')}`;
+      },
+    ],
+    [
+      'migration',
+      (value) => {
+        value.migrationBase.pullReference = `public.ecr.aws/docker/library/other@${D('b')}`;
+      },
+    ],
+    ...['runtime', 'nativeLibraries'].flatMap((name) => [
+      [
+        'runtime',
+        (value) => {
+          value.runtimeBases[name].pullReference = 'node:24';
+        },
+      ],
+      [
+        'runtime',
+        (value) => {
+          value.runtimeBases[name].pullReference = `public.ecr.aws/docker/library/node@${D('e')}`;
+        },
+      ],
+      [
+        'runtime',
+        (value) => {
+          value.runtimeBases[name].reference = `docker.io/library/node@${D('e')}`;
+          value.runtimeBases[name].pullReference = `public.ecr.aws/docker/library/node@${D('e')}`;
+        },
+      ],
+      [
+        'runtime',
+        (value) => {
+          const digest = value.runtimeBases[name].reference.split('@')[1];
+          value.runtimeBases[name].pullReference =
+            `public.ecr.aws/docker/library/unrelated@${digest}`;
+        },
+      ],
+    ]),
   ]) {
     const changed = structuredClone(inputs);
     mutate(changed);
     assert.throws(() => imageBuildArguments({ ...changed, role }));
   }
   assert.throws(() => imageBuildArguments({ ...inputs, role: 'unrecognized' }));
+});
+
+async function withOfficialMirror(fn) {
+  const values = {
+    CW_PREFER_OFFICIAL_IMAGE_MIRROR: 'true',
+    CW_OFFICIAL_IMAGE_MIRRORS: 'public.ecr.aws/docker/library',
+  };
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, values);
+    await fn();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test('release donor acquisition passes verified mirror identities into immutable build arguments', async () => {
+  await withOfficialMirror(async () => {
+    const toolLock = {
+      runtime: { image: `docker.io/library/node@${D('c')}` },
+      nativeLibraries: { image: `docker.io/library/node@${D('d')}` },
+    };
+    const calls = [];
+    const bases = await acquireRuntimeBases(toolLock, async (argv) => {
+      calls.push(argv);
+      return {
+        code: 0,
+        stdout: argv[0] === 'image' ? JSON.stringify([argv.at(-1)]) : '',
+        stderr: '',
+      };
+    });
+    const mirror = 'public.ecr.aws/docker/library/node';
+    assert.deepEqual(bases, {
+      runtime: { reference: toolLock.runtime.image, pullReference: `${mirror}@${D('c')}` },
+      nativeLibraries: {
+        reference: toolLock.nativeLibraries.image,
+        pullReference: `${mirror}@${D('d')}`,
+      },
+    });
+    assert.deepEqual(calls, [
+      ['pull', `${mirror}@${D('c')}`],
+      ['image', 'inspect', '--format', '{{json .RepoDigests}}', `${mirror}@${D('c')}`],
+      ['pull', `${mirror}@${D('d')}`],
+      ['image', 'inspect', '--format', '{{json .RepoDigests}}', `${mirror}@${D('d')}`],
+    ]);
+    assert.deepEqual(
+      imageBuildArguments({
+        target: { id: 'booking' },
+        role: 'runtime',
+        nodeBase: bases.runtime,
+        runtimeBases: bases,
+        toolLock,
+      }),
+      [
+        '--build-arg',
+        `NODE_IMAGE=${mirror}@${D('c')}`,
+        '--build-arg',
+        `RUNTIME_IMAGE=${mirror}@${D('c')}`,
+        '--build-arg',
+        `NATIVE_RUNTIME_IMAGE=${mirror}@${D('d')}`,
+      ],
+    );
+    assert.equal(bases.runtime.reference, toolLock.runtime.image);
+    assert.equal(bases.nativeLibraries.reference, toolLock.nativeLibraries.image);
+  });
+});
+
+test('identical release donor roles share one verified pull and preserve immutable fallback', async () => {
+  await withOfficialMirror(async () => {
+    const reference = `docker.io/library/node@${D('c')}`;
+    const calls = [];
+    const bases = await acquireRuntimeBases(
+      { runtime: { image: reference }, nativeLibraries: { image: reference } },
+      async (argv) => {
+        calls.push(argv);
+        if (argv[0] === 'pull' && argv[1].startsWith('public.ecr.aws/'))
+          return { code: 1, stdout: '', stderr: 'toomanyrequests' };
+        return {
+          code: 0,
+          stdout: argv[0] === 'image' ? JSON.stringify([`node@${D('c')}`]) : '',
+          stderr: '',
+        };
+      },
+    );
+    assert.deepEqual(bases.runtime, { reference, pullReference: reference });
+    assert.deepEqual(bases.nativeLibraries, bases.runtime);
+    assert.notEqual(bases.nativeLibraries, bases.runtime);
+    assert.deepEqual(calls, [
+      ['pull', `public.ecr.aws/docker/library/node@${D('c')}`],
+      ['pull', reference],
+      ['image', 'inspect', '--format', '{{json .RepoDigests}}', reference],
+    ]);
+  });
+});
+
+test('release donor acquisition rejects a successful mirror response with different content', async () => {
+  await withOfficialMirror(async () => {
+    const reference = `docker.io/library/node@${D('c')}`;
+    const calls = [];
+    await assert.rejects(
+      acquireRuntimeBases(
+        { runtime: { image: reference }, nativeLibraries: { image: reference } },
+        async (argv) => {
+          calls.push(argv);
+          return {
+            code: 0,
+            stdout:
+              argv[0] === 'image'
+                ? JSON.stringify([`public.ecr.aws/docker/library/node@${D('d')}`])
+                : '',
+            stderr: '',
+          };
+        },
+      ),
+      /Pulled image digest does not match pinned reference/,
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], 'pull');
+    assert.equal(calls[1][0], 'image');
+  });
+});
+
+test('release tool lock names the authenticated musl source and exact runtime package versions', () => {
+  const tools = JSON.parse(read('scripts/ci/tools.lock.json'));
+  const native = JSON.parse(read('scripts/ci/native-runtime.lock.json'));
+  const reference = `docker.io/library/node@${native.source.indexDigest}`;
+  for (const name of ['runtime', 'nativeLibraries']) {
+    assert.equal(tools[name].image, reference);
+    assert.equal(
+      tools[name].sourceTag,
+      `node:${native.node.version}-alpine${native.distribution.version.replace(/\.0$/, '')}`,
+    );
+    assert.equal(tools[name].platform, 'linux/amd64');
+    assert.deepEqual(tools[name].distribution, native.distribution);
+    assert.equal(tools[name].nativeRuntimeLock, 'scripts/ci/native-runtime.lock.json');
+    assert.equal(tools[name].profile, 'runtime');
+  }
+  assert.deepEqual(tools.nativeLibraries.packages, native.profiles.runtime.packages);
+  assert.deepEqual(
+    tools.nativeLibraries.packageVersions,
+    Object.fromEntries(
+      native.packages
+        .filter((pkg) => native.profiles.runtime.packages.includes(pkg.name))
+        .map((pkg) => [pkg.name, pkg.version]),
+    ),
+  );
+  assert.equal(tools.runtime.sourceManifestDigest, native.source.manifestDigest);
+  assert.equal(Object.hasOwn(tools.nativeLibraries, 'packageVersion'), false);
 });

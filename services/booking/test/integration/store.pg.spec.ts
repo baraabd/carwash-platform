@@ -347,3 +347,128 @@ test('exact money and snapshots survive the round trip byte for byte', async () 
   assert.equal(found.saga.version, 1);
   assert.equal(found.booking.version, 1);
 });
+
+test('an absent create key can be permanently retired without affecting other principal scopes', async () => {
+  const owner = principal();
+  const key: RequestKey = {
+    principalKind: owner.kind,
+    subject: owner.subjectId,
+    key: `abandon-${randomUUID()}`,
+    fingerprint: 'f'.repeat(64),
+  };
+  const abandon = () => h.store.fenceCreateRequest(owner, key.key, randomUUID(), NOW, randomUUID());
+  const results = await Promise.all(Array.from({ length: 10 }, abandon));
+  assert.ok(results.every((result) => result.kind === 'ABANDONED'));
+  assert.equal((await h.store.findRequest(owner, key.key))?.state, 'ABANDONED');
+  assert.equal(
+    (await h.store.claimRequest(key, randomUUID(), new Date(NOW.getTime() + 60_000), 1_000)).kind,
+    'ABANDONED',
+  );
+  assert.equal(
+    (await h.store.claimRequest({ ...key, fingerprint: 'e'.repeat(64) }, randomUUID(), NOW, 1_000))
+      .kind,
+    'ABANDONED',
+  );
+  const otherKind = owner.kind === 'account' ? 'guest' : 'account';
+  assert.equal(
+    (await h.store.claimRequest({ ...key, principalKind: otherKind }, randomUUID(), NOW, 1_000))
+      .kind,
+    'NEW',
+  );
+  assert.equal(
+    (await h.store.claimRequest({ ...key, subject: randomUUID() }, randomUUID(), NOW, 1_000)).kind,
+    'NEW',
+  );
+  for (const statement of [
+    `DELETE FROM app.booking_request WHERE principal_subject = $1::uuid AND idempotency_key = $2`,
+    `UPDATE app.booking_request SET state = 'CAPTURING', abandoned_at = NULL, abandoned_correlation_id = NULL WHERE principal_subject = $1::uuid AND idempotency_key = $2`,
+    `UPDATE app.booking_request SET fence = fence + 1 WHERE principal_subject = $1::uuid AND idempotency_key = $2`,
+  ])
+    assert.match(
+      (await sqlError(statement, owner.subjectId, key.key)).message,
+      /BOOKING_REQUEST_ABANDONMENT_IMMUTABLE/,
+    );
+});
+
+test('retirement wins against a stale capture and its cleanup cannot erase the terminal fence', async () => {
+  const b = draft();
+  const key = requestKey(b);
+  const claimed = await h.store.claimRequest(key, b.id, NOW, 30_000);
+  if (claimed.kind !== 'NEW') throw new Error('claim');
+  assert.deepEqual(
+    await h.store.fenceCreateRequest(b.beneficiary, key.key, randomUUID(), NOW, randomUUID()),
+    { kind: 'ABANDONED' },
+  );
+  assert.equal(
+    await h.store.insertBooking(
+      b,
+      newSaga(b.id, NOW),
+      { key, fence: claimed.fence },
+      {
+        action: 'booking.created',
+        actor: { kind: 'SYSTEM', component: 'test' },
+        bookingId: b.id,
+        correlationId: randomUUID(),
+        details: {},
+      },
+    ),
+    'CLAIM_LOST',
+  );
+  await h.store.abandonRequest(key, claimed.fence);
+  assert.equal((await h.store.findRequest(b.beneficiary, key.key))?.state, 'ABANDONED');
+  assert.equal(await h.store.find(b.id), null);
+});
+
+test('racing create binding and retirement serialize to one bound booking or one terminal fence', async () => {
+  for (let round = 0; round < 8; round += 1) {
+    const b = draft();
+    const key = requestKey(b);
+    const claim = await h.store.claimRequest(key, b.id, NOW, 30_000);
+    if (claim.kind !== 'NEW') throw new Error('claim');
+    const bind = () =>
+      h.store.insertBooking(
+        b,
+        newSaga(b.id, NOW),
+        { key, fence: claim.fence },
+        {
+          action: 'booking.created',
+          actor: { kind: 'SYSTEM', component: 'test' },
+          bookingId: b.id,
+          correlationId: randomUUID(),
+          details: {},
+        },
+      );
+    const retire = () =>
+      h.store.fenceCreateRequest(b.beneficiary, key.key, randomUUID(), NOW, randomUUID());
+    const [bound, retired] =
+      round % 2 === 0
+        ? await Promise.all([bind(), retire()])
+        : await Promise.all([retire(), bind()]).then(
+            ([retired, bound]) => [bound, retired] as const,
+          );
+    if (bound === 'CREATED') {
+      assert.deepEqual(retired, { kind: 'BOUND', bookingId: b.id });
+      assert.equal((await h.store.find(b.id))?.booking.id, b.id);
+      assert.deepEqual(await retire(), retired);
+    } else {
+      assert.equal(bound, 'CLAIM_LOST');
+      assert.deepEqual(retired, { kind: 'ABANDONED' });
+      assert.equal(await h.store.find(b.id), null);
+    }
+  }
+});
+
+test('claim acquisition racing retirement cannot produce a booking after retirement commits', async () => {
+  for (let round = 0; round < 8; round += 1) {
+    const b = draft();
+    const key = requestKey(b);
+    const [claim, retired] = await Promise.all([
+      h.store.claimRequest(key, b.id, NOW, 30_000),
+      h.store.fenceCreateRequest(b.beneficiary, key.key, randomUUID(), NOW, randomUUID()),
+    ]);
+    assert.deepEqual(retired, { kind: 'ABANDONED' });
+    assert.ok(claim.kind === 'NEW' || claim.kind === 'ABANDONED');
+    assert.equal((await h.store.claimRequest(key, randomUUID(), NOW, 30_000)).kind, 'ABANDONED');
+    assert.equal(await h.store.find(b.id), null);
+  }
+});
